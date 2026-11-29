@@ -91,7 +91,7 @@ final class ExternalTicketSnapshot
         return $host($url) !== null && $host($url) === $host($baseUrl) ? $url : null;
     }
 
-    private static function httpUrl(mixed $value): ?string
+    public static function httpUrl(mixed $value): ?string
     {
         if (! is_string($value) || mb_strlen($value) > 2000) {
             return null;

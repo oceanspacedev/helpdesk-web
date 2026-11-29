@@ -2,47 +2,47 @@
 
 namespace App\Filament\Resources;
 
-use App\Filament\Resources\ExternalSubmissionResource\Pages;
+use App\Filament\Resources\ExternalSubmissionResource\Pages\ManageExternalSubmissions;
 use App\Models\ExternalSubmission;
+use App\Models\Integration;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\Integrations\External\ExternalSubmissionDetail;
 use App\Services\Integrations\External\ExternalSubmissionSync;
+use App\Services\Integrations\External\ExternalSystemClient;
 use App\Services\Integrations\External\ExternalSystemException;
+use App\Services\Integrations\External\ExternalTicketListing;
+use App\Services\Integrations\External\ExternalTicketSnapshot;
 use Filament\Actions;
 use Filament\Navigation\NavigationItem;
-use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Pagination\LengthAwarePaginator;
 
 use function Filament\Support\original_request;
 
 /**
  * Tiket unit yang memakai sistem eksternal (pass-through), mis. permintaan
  * dokumen BUSDEV yang diproses di Modul OD. Helpdesk tidak menyimpan isinya:
- * daftar ini hanya berisi jejak (kode referensi, status terakhir, tautan
- * lacak), dan detailnya ditarik langsung dari sistem tujuan saat dibuka.
+ * daftar dan detailnya ditarik langsung dari sistem tujuan
+ * (GET {base}/tickets dan GET {base}/tickets/{ref}), termasuk permintaan
+ * yang diajukan langsung di sistem itu. Bila sistem tujuan belum mendukung
+ * daftar atau sedang tidak tersedia, daftar memakai jejak external_submissions.
  *
  * Tidak punya menu sendiri: setiap unit berintegrasi tampil sebagai
- * sub-menu "Tiket {unit}" di bawah menu Tiket. Pelapor melihat tiketnya
- * sendiri, anggota unit tujuan dan admin global memantau semua tiket ke
- * unitnya. Hanya baca: tidak ada buat/ubah/hapus.
+ * sub-menu "Tiket {unit}" di bawah menu Tiket. Admin global dan anggota unit
+ * tujuan melihat semua tiket integrasinya, pelapor lain hanya tiketnya
+ * sendiri. Hanya baca: tidak ada buat/ubah/hapus.
  */
 class ExternalSubmissionResource extends Resource
 {
     protected static ?string $model = ExternalSubmission::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-arrow-top-right-on-square';
-
-    /** Batas tarik status sekali klik agar halaman tidak menunggu terlalu lama. */
-    private const REFRESH_LIMIT = 30;
-
-    /** Batas lama tarik status sekali klik (detik), di bawah timeout proxy. */
-    private const REFRESH_BUDGET_SECONDS = 20.0;
 
     protected static ?string $modelLabel = 'Tiket eksternal';
 
@@ -82,19 +82,9 @@ class ExternalSubmissionResource extends Resource
 
     private static function unitBadge(User $user, Unit $unit): ?string
     {
-        $count = cache()->remember(
-            "nav_badge_external_{$user->getKey()}_{$unit->getKey()}",
-            30,
-            fn (): int => ExternalSubmission::query()->visibleTo($user)->where('unit_id', $unit->getKey())->unfinished()->count(),
-        );
+        $count = app(ExternalTicketListing::class)->openCount($user, $unit);
 
         return $count > 0 ? (string) $count : null;
-    }
-
-    /** Pengguna ini memantau tiket orang lain (unit tujuan / admin global). */
-    public static function monitors(): bool
-    {
-        return ExternalSubmission::isMonitor(auth()->user());
     }
 
     public static function getEloquentQuery(): Builder
@@ -106,146 +96,145 @@ class ExternalSubmissionResource extends Resource
             ->when($user, fn (Builder $query) => $query->visibleTo($user), fn (Builder $query) => $query->whereRaw('1 = 0'));
     }
 
+    /**
+     * Tabel data kustom: baris ditarik langsung dari sistem tujuan unit yang
+     * dipilih (GET {base}/tickets), bukan dari tabel external_submissions.
+     */
     public static function table(Table $table): Table
     {
         return $table
+            ->records(fn (?string $search, int|string $page, int|string $recordsPerPage, ?array $filters, ManageExternalSubmissions $livewire): LengthAwarePaginator => $livewire->liveRecords(
+                $search,
+                $filters['status']['value'] ?? null,
+                (int) $page,
+                is_numeric($recordsPerPage) ? (int) $recordsPerPage : ExternalSystemClient::MAX_LIST_PER_PAGE,
+            ))
+            ->searchable()
+            ->paginated([10, 25, 50, 100])
+            ->defaultPaginationPageOption(25)
+            ->recordTitle(fn (array $record): string => $record['ref'])
+            ->recordUrl(null)
+            ->description(fn (ManageExternalSubmissions $livewire): ?string => $livewire->liveListNotice())
             ->columns([
-                Tables\Columns\TextColumn::make('external_ref')
-                    ->label('Kode referensi')
-                    ->searchable()
-                    ->copyable()
-                    ->weight('medium'),
+                Tables\Columns\TextColumn::make('ref')
+                    ->label('Kode')
+                    ->weight('medium')
+                    ->color('primary')
+                    ->url(fn (array $record): ?string => $record['url'] ?? null, shouldOpenInNewTab: true)
+                    ->description(fn (array $record): ?string => static::joinParts([
+                        $record['category_key'] ?? $record['category_name'] ?? null,
+                        static::formatDate($record['created_at'] ?? null, 'd/m/Y'),
+                    ])),
+                Tables\Columns\TextColumn::make('reporter_name')
+                    ->label('Pemohon')
+                    ->placeholder('-')
+                    ->description(fn (array $record): ?string => static::joinParts([
+                        $record['reporter_department'] ?? null,
+                        $record['reporter_business_entity'] ?? null,
+                    ])),
                 Tables\Columns\TextColumn::make('title')
-                    ->label('Judul')
-                    ->searchable()
+                    ->label('Proses')
+                    ->placeholder('-')
                     ->limit(60)
-                    ->description(fn (ExternalSubmission $record): ?string => $record->category_name),
-                Tables\Columns\TextColumn::make('unit.name')
-                    ->label('Unit tujuan')
-                    ->description(fn (ExternalSubmission $record): ?string => $record->integration?->name),
-                Tables\Columns\TextColumn::make('user.name')
-                    ->label('Pelapor')
-                    ->searchable()
-                    ->visible(fn (): bool => static::monitors())
-                    ->toggleable(),
+                    ->wrap(),
+                Tables\Columns\TextColumn::make('priority')
+                    ->label('Prioritas')
+                    ->placeholder('-'),
                 Tables\Columns\TextColumn::make('status_label')
-                    ->label('Status terakhir')
-                    ->badge()
-                    ->color(fn (ExternalSubmission $record): string => match ($record->status_code) {
-                        'done' => 'success',
-                        'in_progress' => 'info',
-                        'cancelled' => 'danger',
-                        default => 'gray',
-                    })
-                    ->description(fn (ExternalSubmission $record): ?string => $record->status_checked_at
-                        ? 'Dicek '.$record->status_checked_at->diffForHumans()
-                        : null),
-                Tables\Columns\TextColumn::make('created_at')
-                    ->label('Dikirim')
-                    ->dateTime('d M Y H:i')
-                    ->sortable(),
-            ])
-            ->defaultSort('created_at', 'desc')
-            ->filters([
-                Tables\Filters\SelectFilter::make('status_code')
                     ->label('Status')
-                    ->options([
-                        'open' => 'Diterima',
-                        'in_progress' => 'Diproses',
-                        'done' => 'Selesai',
-                        'cancelled' => 'Dibatalkan',
-                    ]),
-                Tables\Filters\SelectFilter::make('unit_id')
-                    ->label('Unit tujuan')
-                    ->relationship('unit', 'name', fn (Builder $query): Builder => $query->whereNotNull('integration_id'))
-                    ->visible(fn ($livewire): bool => static::monitors() && blank($livewire->unit ?? null)),
+                    ->badge()
+                    ->placeholder('-')
+                    ->color(fn (array $record): string => static::statusColor($record['status_code'] ?? null)),
+                Tables\Columns\TextColumn::make('progress')
+                    ->label('Progres')
+                    ->placeholder('-')
+                    ->formatStateUsing(fn (mixed $state): string => ((int) $state).'%'),
             ])
-            ->headerActions([
-                Actions\Action::make('refreshAll')
-                    ->label('Perbarui status')
-                    ->icon('heroicon-o-arrow-path')
-                    ->color('gray')
-                    ->action(fn () => static::refreshVisible()),
+            ->filters([
+                Tables\Filters\SelectFilter::make('status')
+                    ->label('Status')
+                    ->options(ExternalTicketListing::STATUS_OPTIONS),
             ])
             ->emptyStateHeading('Belum ada tiket')
-            ->emptyStateDescription('Tiket ke unit yang memakai sistem sendiri muncul di sini beserta tautan lacaknya. Rinciannya ditarik langsung dari sistem tersebut.')
+            ->emptyStateDescription('Tiket unit ini ditarik langsung dari sistem yang memprosesnya dan muncul di sini, termasuk yang diajukan langsung di sistem tersebut.')
             ->recordAction('detail')
-            ->actions([
+            ->recordActions([
                 Actions\Action::make('detail')
                     ->label('Detail')
                     ->icon('heroicon-o-eye')
-                    ->modalHeading(fn (ExternalSubmission $record): string => $record->external_ref.' · '.$record->title)
+                    ->modalHeading(fn (array $record): string => static::joinParts([$record['ref'], $record['title'] ?? null]) ?? $record['ref'])
                     ->modalDescription('Data ditarik langsung dari sistem tujuan; helpdesk tidak menyimpan isinya.')
-                    ->modalContent(fn (ExternalSubmission $record) => static::detailView($record))
+                    ->modalContent(fn (array $record, ManageExternalSubmissions $livewire): View => static::detailView($record, $livewire->authorizedUnit()))
                     ->modalSubmitAction(false)
                     ->modalCancelActionLabel('Tutup')
                     ->slideOver(),
                 Actions\Action::make('track')
                     ->label('Lacak progres')
                     ->icon('heroicon-o-arrow-top-right-on-square')
-                    ->url(fn (ExternalSubmission $record): ?string => $record->track_url, shouldOpenInNewTab: true)
-                    ->visible(fn (ExternalSubmission $record): bool => filled($record->track_url)),
-                Actions\Action::make('refreshStatus')
-                    ->label('Perbarui status')
-                    ->icon('heroicon-o-arrow-path')
-                    ->color('gray')
-                    ->action(fn (ExternalSubmission $record) => static::refreshStatus($record)),
+                    ->url(fn (array $record): ?string => $record['track_url'] ?? null, shouldOpenInNewTab: true)
+                    ->visible(fn (array $record): bool => filled($record['track_url'] ?? null)),
             ]);
     }
 
-    /** Ambil status terbaru dari sistem tujuan (GET {base}/tickets/{ref}). */
-    public static function refreshStatus(ExternalSubmission $submission): void
+    public static function statusColor(?string $code): string
     {
-        try {
-            app(ExternalSubmissionSync::class)->pull($submission);
-        } catch (ExternalSystemException $exception) {
-            Notification::make()->title('Status belum bisa diperbarui')->body($exception->getMessage())->warning()->send();
-
-            return;
-        }
-
-        Notification::make()->title('Status: '.$submission->status_label)->success()->send();
-    }
-
-    /** Tarik status semua pengajuan yang terlihat dan belum selesai. */
-    public static function refreshVisible(): void
-    {
-        $result = app(ExternalSubmissionSync::class)->refreshUnfinished(static::getEloquentQuery(), self::REFRESH_LIMIT, self::REFRESH_BUDGET_SECONDS);
-
-        $notification = Notification::make()
-            ->title($result['updated'] > 0 || $result['failed'] === 0
-                ? $result['updated'].' status pengajuan diperbarui'
-                : 'Status belum bisa diperbarui');
-
-        if ($result['failed'] + $result['skipped'] > 0) {
-            $notification->body(($result['failed'] + $result['skipped']).' pengajuan belum bisa dicek; sistem tujuan mungkin sedang tidak tersedia.')->warning();
-        } else {
-            $notification->success();
-        }
-
-        $notification->send();
+        return match ($code) {
+            'done' => 'success',
+            'in_progress' => 'info',
+            'cancelled' => 'danger',
+            default => 'gray',
+        };
     }
 
     /**
-     * Isi modal detail: snapshot ditarik langsung dari sistem tujuan dan
-     * hanya ditampilkan, tidak disimpan (kecuali status jejaknya).
+     * Isi modal detail: snapshot ditarik langsung dari sistem tujuan
+     * (GET {base}/tickets/{ref}, sumber apa pun) dan hanya ditampilkan,
+     * tidak disimpan. Jejak lokal ref itu, bila ada, ikut diperbarui statusnya.
+     *
+     * @param  array<string, mixed>  $record  baris tabel
      */
-    public static function detailView(ExternalSubmission $submission): View
+    public static function detailView(array $record, ?Unit $unit): View
     {
         $snapshot = null;
         $error = null;
+        $integration = filled($record['integration_id'] ?? null)
+            ? Integration::query()->find($record['integration_id'])
+            : $unit?->integration;
 
         try {
-            $snapshot = app(ExternalSubmissionSync::class)->pull($submission);
+            $snapshot = app(ExternalSubmissionSync::class)->pullRef($integration, (string) $record['ref']);
         } catch (ExternalSystemException $exception) {
             $error = $exception->getMessage();
         }
 
         return view('filament.external-submissions.detail', [
-            'submission' => $submission,
+            'record' => $record,
+            'createdAt' => static::formatDate($record['created_at'] ?? null, 'd M Y H:i'),
+            'unitName' => $unit?->name,
+            'integrationName' => $integration?->name,
+            'trackUrl' => $snapshot !== null
+                ? (ExternalTicketSnapshot::resolveTrackUrl($snapshot['track_url'] ?? null, $integration?->base_url) ?? ($record['track_url'] ?? null))
+                : ($record['track_url'] ?? null),
             'snapshot' => $snapshot ? ExternalSubmissionDetail::fromSnapshot($snapshot) : null,
             'error' => $error,
         ]);
+    }
+
+    /**
+     * @param  array<?string>  $parts
+     */
+    private static function joinParts(array $parts): ?string
+    {
+        $parts = array_values(array_filter($parts, fn (?string $part): bool => filled($part)));
+
+        return $parts === [] ? null : implode(' · ', $parts);
+    }
+
+    private static function formatDate(?string $value, string $format): ?string
+    {
+        $time = ExternalTicketSnapshot::parseTime($value);
+
+        return $time?->timezone(config('app.timezone'))->format($format);
     }
 
     public static function canViewAny(): bool
@@ -276,7 +265,7 @@ class ExternalSubmissionResource extends Resource
     public static function getPages(): array
     {
         return [
-            'index' => Pages\ManageExternalSubmissions::route('/'),
+            'index' => ManageExternalSubmissions::route('/'),
         ];
     }
 }
