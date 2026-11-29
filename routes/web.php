@@ -78,3 +78,6 @@ Route::middleware([
         ->where('token', '[A-Za-z0-9]{64}')
         ->name('email-login.link');
 });
+
+// Menu lama "Pengajuan Saya" kini sub-menu Tiket per unit (/admin/tiket-eksternal).
+Route::redirect('/admin/pengajuan-saya', '/admin/tiket-eksternal', 301);

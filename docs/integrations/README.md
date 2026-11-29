@@ -59,11 +59,12 @@ sampai helpdesk mendaftarkan webhook baru. Sistem tanpa kode koneksi tetap bisa 
   di status. Kategori yang sengaja dihapus admin tidak dianggap baru.
 - **Tes koneksi** menjalankan tes menyeluruh: token dan kategori, form setiap kategori yang dipetakan
   (dimuat dan divalidasi), lalu webhook bolak-balik (§4.2).
-- **Pengajuan Saya / Pengajuan Terintegrasi.** Setiap pengajuan pass-through meninggalkan jejak ringan
+- **Menu Tiket → "Tiket {unit}".** Setiap pengajuan pass-through meninggalkan jejak ringan
   di helpdesk (`external_submissions`: kode referensi, judul, status terakhir, `track_url`), bukan isi
-  tiketnya. Pelapor melihat miliknya sendiri ("Pengajuan Saya"); anggota unit tujuan (mis. BUSDEV) dan
-  admin global memantau semua pengajuan ke unitnya ("Pengajuan Terintegrasi"), sama seperti aturan
-  lihat tiket biasa. **Detail** (ringkasan, item, riwayat, komentar, file) selalu ditarik langsung lewat
+  tiketnya. Setiap unit berintegrasi tampil sebagai sub-menu di bawah menu **Tiket** (mis. "Tiket BUSDEV",
+  `/admin/tiket-eksternal?unit={id}`), dengan badge jumlah tiket yang belum selesai. Pelapor melihat
+  tiketnya sendiri; anggota unit tujuan dan admin global memantau semua tiket ke unitnya, sama seperti
+  aturan lihat tiket biasa. Alamat lama `/admin/pengajuan-saya` dialihkan ke sini. **Detail** (ringkasan, item, riwayat, komentar, file) selalu ditarik langsung lewat
   `GET {base}/tickets/{ref}` saat dibuka dan tidak disimpan, sehingga data tidak ganda. "Perbarui status"
   menarik status pengajuan yang terlihat dan belum selesai (maks. 30 per klik / ±20 detik), dan
   `php artisan integrations:refresh-submissions` (terjadwal tiap 10 menit, maks. 200 per putaran,

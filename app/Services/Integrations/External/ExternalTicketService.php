@@ -126,7 +126,7 @@ class ExternalTicketService
 
         Cache::put($cacheKey, $result, now()->addMinutes(30));
 
-        // Jejak ringan (kode referensi + tautan lacak) untuk "Pengajuan Saya".
+        // Jejak ringan (kode referensi + tautan lacak) untuk menu "Tiket {unit}".
         ExternalSubmission::record($integration, $reporter, $category, $result);
 
         return $result;
