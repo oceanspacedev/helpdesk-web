@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Integrations\External\ExternalTicketSnapshot;
 use App\Support\SchemaPresence;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -61,10 +62,76 @@ class ExternalSubmission extends Model
         return $this->belongsTo(Unit::class)->withTrashed();
     }
 
-    /** Pengajuan milik pengguna; admin global melihat semuanya. */
+    /** Status akhir: tidak perlu lagi ditarik ulang dari sistem tujuan. */
+    public const FINAL_STATUSES = ['done', 'cancelled'];
+
+    /**
+     * Sama seperti tiket biasa: pelapor melihat pengajuannya sendiri,
+     * anggota unit tujuan (mis. BUSDEV) memantau pengajuan ke unitnya, dan
+     * admin global melihat semuanya. Isinya tetap ditarik dari sistem tujuan.
+     */
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
-        return $user->hasGlobalTicketAccess() ? $query : $query->where('user_id', $user->getKey());
+        if ($user->hasGlobalTicketAccess()) {
+            return $query;
+        }
+
+        $unitIds = $user->canProcessTickets() ? $user->assignedUnitIds() : [];
+
+        return $query->where(function (Builder $query) use ($user, $unitIds): void {
+            $query->where('external_submissions.user_id', $user->getKey());
+
+            if ($unitIds !== []) {
+                $query->orWhereIn('external_submissions.unit_id', $unitIds);
+            }
+        });
+    }
+
+    /** Pengajuan yang statusnya masih bisa berubah di sistem tujuan. */
+    public function scopeUnfinished(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $query): Builder => $query
+            ->whereNull('external_submissions.status_code')
+            ->orWhereNotIn('external_submissions.status_code', self::FINAL_STATUSES));
+    }
+
+    /**
+     * Pengguna memantau pengajuan unit lain (bukan hanya miliknya sendiri):
+     * admin global atau anggota unit yang memakai integrasi.
+     */
+    public static function isMonitor(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->hasGlobalTicketAccess()) {
+            return true;
+        }
+
+        $unitIds = $user->canProcessTickets() ? $user->assignedUnitIds() : [];
+
+        // Selaras dengan scopeVisibleTo: unit yang integrasinya dilepas tetap
+        // memantau pengajuan lamanya.
+        return $unitIds !== []
+            && (Unit::query()->whereKey($unitIds)->whereNotNull('integration_id')->exists()
+                || self::query()->whereIn('unit_id', $unitIds)->exists());
+    }
+
+    /**
+     * Simpan ringkasan status dari snapshot yang baru ditarik. Hanya kolom
+     * jejak (status + tautan lacak) yang disimpan; isi snapshot tidak.
+     *
+     * @param  array<string, mixed>  $snapshot  TicketSnapshot ternormalisasi
+     */
+    public function applySnapshot(array $snapshot): void
+    {
+        $this->forceFill([
+            'status_code' => Str::limit((string) data_get($snapshot, 'status.code'), 32, ''),
+            'status_label' => Str::limit((string) data_get($snapshot, 'status.label'), 255, ''),
+            'track_url' => ExternalTicketSnapshot::resolveTrackUrl($snapshot['track_url'] ?? null, $this->integration?->base_url) ?? $this->track_url,
+            'status_checked_at' => now(),
+        ])->save();
     }
 
     /**

@@ -124,6 +124,127 @@ class ExternalSubmissionTest extends TestCase
         $this->assertSame('open', $down->fresh()->status_code);
     }
 
+    public function test_destination_unit_members_monitor_every_submission_to_their_unit(): void
+    {
+        $rina = $this->user('rina@example.test', 'User');
+        $budi = $this->user('budi@example.test', 'User');
+        $busdev = $this->user('od@example.test', 'User', $this->category->unit_id);
+        $itUnit = Unit::query()->create(['name' => 'IT']);
+        $itStaff = $this->user('it@example.test', 'User', $itUnit->id);
+        $toBusdev = [$this->submission($rina, 'IK-RINA'), $this->submission($budi, 'IK-BUDI')];
+
+        $this->actingAs($busdev);
+        $this->assertSame('Pengajuan Terintegrasi', ExternalSubmissionResource::getNavigationLabel());
+        Livewire::test(ManageExternalSubmissions::class)
+            ->assertCanSeeTableRecords($toBusdev)
+            ->assertTableColumnVisible('user.name');
+
+        // Anggota unit lain (tanpa integrasi) tidak ikut memantau.
+        $this->actingAs($itStaff);
+        $this->assertSame('Pengajuan Saya', ExternalSubmissionResource::getNavigationLabel());
+        Livewire::test(ManageExternalSubmissions::class)->assertCanNotSeeTableRecords($toBusdev);
+
+        $this->actingAs($rina);
+        $this->assertSame('Pengajuan Saya', ExternalSubmissionResource::getNavigationLabel());
+        Livewire::test(ManageExternalSubmissions::class)
+            ->assertCanSeeTableRecords([$toBusdev[0]])
+            ->assertCanNotSeeTableRecords([$toBusdev[1]])
+            ->assertTableColumnHidden('user.name');
+    }
+
+    public function test_detail_is_pulled_live_from_the_external_system_without_storing_it(): void
+    {
+        $busdev = $this->user('od@example.test', 'User', $this->category->unit_id);
+        $submission = $this->submission($this->user('rina@example.test', 'User'), 'IK-5');
+        $this->actingAs($busdev);
+
+        Http::fake([self::BASE.'/tickets/IK-5' => Http::sequence()->push(['data' => array_merge($this->snapshot('IK-5', 'in_progress', 'Drafting'), [
+            'items' => [['title' => 'IK Penerimaan Barang', 'status' => ['code' => 'in_progress', 'label' => 'Drafting'], 'pic' => 'Sari OD']],
+            'timeline' => [['at' => '2026-11-25T10:00:00+07:00', 'label' => 'Pengajuan diterima', 'note' => null]],
+            'comments' => [['id' => '1', 'author' => 'Tim OD', 'body' => 'Draf dikirim besok', 'at' => '2026-11-25T11:00:00+07:00']],
+            'files' => [['name' => 'IK-Final.pdf', 'url' => 'https://od.test/files/1'], ['name' => 'evil', 'url' => 'javascript:alert(1)']],
+        ])])->whenEmpty(Http::response([], 503))]);
+
+        Livewire::test(ManageExternalSubmissions::class)
+            ->mountAction(TestAction::make('detail')->table($submission))
+            ->assertMountedActionModalSee(['IK Penerimaan Barang', 'PIC: Sari OD', 'Draf dikirim besok', 'https://od.test/files/1', 'IK-Final.pdf'])
+            ->assertMountedActionModalDontSee('javascript:alert(1)');
+
+        $this->assertSame('in_progress', $submission->fresh()->status_code, 'Status jejak ikut diperbarui.');
+        $this->assertSame(0, Ticket::query()->withTrashed()->count(), 'Isi pengajuan tidak disimpan sebagai tiket.');
+
+        // Sistem tujuan mati: modal tetap terbuka dengan status terakhir.
+        Livewire::test(ManageExternalSubmissions::class)
+            ->mountAction(TestAction::make('detail')->table($submission))
+            ->assertMountedActionModalSee(['Detail belum bisa dimuat', 'Drafting']);
+    }
+
+    public function test_unfinished_submissions_are_refreshed_on_schedule_and_on_demand(): void
+    {
+        $rina = $this->user('rina@example.test', 'User');
+        $open = $this->submission($rina, 'IK-6');
+        $done = $this->submission($rina, 'IK-7');
+        $done->forceFill(['status_code' => 'done', 'status_label' => 'Selesai'])->save();
+
+        Http::fake([
+            self::BASE.'/tickets/IK-6' => Http::response(['data' => $this->snapshot('IK-6', 'done', 'Selesai')]),
+            self::BASE.'/tickets/IK-9' => Http::response(['data' => $this->snapshot('IK-9', 'in_progress', 'Drafting')]),
+            self::BASE.'/tickets/*' => Http::response([], 500),
+        ]);
+
+        $this->artisan('integrations:refresh-submissions')->assertSuccessful();
+
+        $this->assertSame('done', $open->fresh()->status_code);
+        Http::assertSentCount(1);
+        Http::assertNotSent(fn ($request): bool => str_ends_with($request->url(), '/tickets/IK-7'));
+
+        // Tombol "Perbarui status" hanya menarik pengajuan yang terlihat.
+        $other = $this->submission($this->user('budi@example.test', 'User'), 'IK-8');
+        $mine = $this->submission($rina, 'IK-9');
+        $this->actingAs($rina);
+        Livewire::test(ManageExternalSubmissions::class)
+            ->callAction(TestAction::make('refreshAll')->table())
+            ->assertNotified('1 status pengajuan diperbarui');
+
+        $this->assertSame('in_progress', $mine->fresh()->status_code);
+        $this->assertSame('open', $other->fresh()->status_code);
+    }
+
+    public function test_an_unreachable_system_is_not_hammered_during_a_refresh_round(): void
+    {
+        $rina = $this->user('rina@example.test', 'User');
+        foreach (['IK-10', 'IK-11', 'IK-12'] as $ref) {
+            $this->submission($rina, $ref)->forceFill(['status_checked_at' => null])->save();
+        }
+        Http::fake([self::BASE.'/tickets/*' => Http::response([], 503)]);
+
+        $this->artisan('integrations:refresh-submissions')
+            ->expectsOutput('Diperbarui: 0, gagal: 1, dilewati: 2')
+            ->assertSuccessful();
+
+        Http::assertSentCount(1);
+        $this->assertSame(0, ExternalSubmission::query()->whereNull('status_checked_at')->count(), 'Baris yang dilewati digeser ke belakang antrean.');
+    }
+
+    public function test_one_malformed_snapshot_does_not_block_the_rest_of_the_integration(): void
+    {
+        $rina = $this->user('rina@example.test', 'User');
+        $bad = $this->submission($rina, 'IK-13');
+        $good = $this->submission($rina, 'IK-14');
+        $bad->forceFill(['status_checked_at' => now()->subHour()])->save();
+        Http::fake([
+            self::BASE.'/tickets/IK-13' => Http::response(['data' => $this->snapshot('IK-13', 'on_hold', 'Ditunda')]),
+            self::BASE.'/tickets/IK-14' => Http::response(['data' => $this->snapshot('IK-14', 'done', 'Selesai')]),
+        ]);
+
+        $this->artisan('integrations:refresh-submissions')
+            ->expectsOutput('Diperbarui: 1, gagal: 1, dilewati: 0')
+            ->assertSuccessful();
+
+        $this->assertSame('done', $good->fresh()->status_code);
+        $this->assertSame('open', $bad->fresh()->status_code);
+    }
+
     private function submission(User $user, string $ref): ExternalSubmission
     {
         return ExternalSubmission::query()->create([
@@ -140,9 +261,9 @@ class ExternalSubmissionTest extends TestCase
         ]);
     }
 
-    private function user(string $email, string $role): User
+    private function user(string $email, string $role, ?int $unitId = null): User
     {
-        $user = User::query()->create(['name' => ucfirst(strtok($email, '@')), 'email' => $email, 'phone' => '0812'.random_int(10000000, 99999999), 'is_active' => true]);
+        $user = User::query()->create(['name' => ucfirst(strtok($email, '@')), 'email' => $email, 'phone' => '0812'.random_int(10000000, 99999999), 'is_active' => true, 'unit_id' => $unitId]);
         $user->assignRole($role);
 
         return $user;
