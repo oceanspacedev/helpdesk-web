@@ -470,7 +470,6 @@ class PublicTicketSubmissionService
 
     private function description(string $description): string
     {
-        return '<p>'.nl2br(e(trim($description))).'</p>'
-            .'<p><strong>Dilaporkan via Form Publik</strong></p>';
+        return '<p>'.nl2br(e(trim($description))).'</p>';
     }
 }
