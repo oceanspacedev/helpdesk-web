@@ -269,6 +269,10 @@ class ExternalSubmissionTest extends TestCase
             ->assertCanSeeTableRecords([$toLegal])
             ->assertCanNotSeeTableRecords([$toBusdev]);
 
+        // Status aktif menu dievaluasi saat sidebar dirender.
+        $this->assertFalse($items[0]->isActive());
+        $this->assertFalse($items[1]->isActive());
+
         $this->get('/admin/pengajuan-saya')->assertRedirect('/admin/tiket-eksternal');
     }
 
