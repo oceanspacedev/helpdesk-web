@@ -4,22 +4,27 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\ExternalSubmissionResource\Pages;
 use App\Models\ExternalSubmission;
-use App\Services\Integrations\External\ExternalSystemClient;
+use App\Services\Integrations\External\ExternalSubmissionDetail;
+use App\Services\Integrations\External\ExternalSubmissionSync;
 use App\Services\Integrations\External\ExternalSystemException;
-use App\Services\Integrations\External\ExternalTicketSnapshot;
 use Filament\Actions;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * "Pengajuan Saya": pengajuan yang diteruskan ke sistem eksternal
- * (pass-through). Helpdesk tidak menyimpan isinya, jadi daftar ini hanya
- * berisi kode referensi, status terakhir, dan tombol "Lacak progres" ke
- * halaman lacak sistem tujuan. Hanya baca: tidak ada buat/ubah/hapus.
+ * Pengajuan yang diteruskan ke sistem eksternal (pass-through), mis.
+ * permintaan dokumen BUSDEV ke Modul OD. Helpdesk tidak menyimpan isinya:
+ * daftar ini hanya berisi jejak (kode referensi, status terakhir, tautan
+ * lacak), dan detailnya ditarik langsung dari sistem tujuan saat dibuka.
+ *
+ * Pelapor melihatnya sebagai "Pengajuan Saya"; anggota unit tujuan dan
+ * admin global memantau semua pengajuan ke unitnya ("Pengajuan Terintegrasi").
+ * Hanya baca: tidak ada buat/ubah/hapus.
  */
 class ExternalSubmissionResource extends Resource
 {
@@ -31,6 +36,12 @@ class ExternalSubmissionResource extends Resource
 
     protected static ?int $navigationSort = 4;
 
+    /** Batas tarik status sekali klik agar halaman tidak menunggu terlalu lama. */
+    private const REFRESH_LIMIT = 30;
+
+    /** Batas lama tarik status sekali klik (detik), di bawah timeout proxy. */
+    private const REFRESH_BUDGET_SECONDS = 20.0;
+
     protected static ?string $modelLabel = 'Pengajuan';
 
     protected static ?string $pluralModelLabel = 'Pengajuan Saya';
@@ -38,6 +49,22 @@ class ExternalSubmissionResource extends Resource
     protected static ?string $navigationLabel = 'Pengajuan Saya';
 
     protected static ?string $slug = 'pengajuan-saya';
+
+    public static function getNavigationLabel(): string
+    {
+        return static::monitors() ? 'Pengajuan Terintegrasi' : 'Pengajuan Saya';
+    }
+
+    public static function getPluralModelLabel(): string
+    {
+        return static::getNavigationLabel();
+    }
+
+    /** Pengguna ini memantau pengajuan orang lain (unit tujuan / admin global). */
+    public static function monitors(): bool
+    {
+        return ExternalSubmission::isMonitor(auth()->user());
+    }
 
     public static function getEloquentQuery(): Builder
     {
@@ -67,7 +94,8 @@ class ExternalSubmissionResource extends Resource
                     ->description(fn (ExternalSubmission $record): ?string => $record->integration?->name),
                 Tables\Columns\TextColumn::make('user.name')
                     ->label('Pelapor')
-                    ->visible(fn (): bool => (bool) auth()->user()?->hasGlobalTicketAccess())
+                    ->searchable()
+                    ->visible(fn (): bool => static::monitors())
                     ->toggleable(),
                 Tables\Columns\TextColumn::make('status_label')
                     ->label('Status terakhir')
@@ -87,9 +115,40 @@ class ExternalSubmissionResource extends Resource
                     ->sortable(),
             ])
             ->defaultSort('created_at', 'desc')
+            ->filters([
+                Tables\Filters\SelectFilter::make('status_code')
+                    ->label('Status')
+                    ->options([
+                        'open' => 'Diterima',
+                        'in_progress' => 'Diproses',
+                        'done' => 'Selesai',
+                        'cancelled' => 'Dibatalkan',
+                    ]),
+                Tables\Filters\SelectFilter::make('unit_id')
+                    ->label('Unit tujuan')
+                    ->relationship('unit', 'name', fn (Builder $query): Builder => $query->whereNotNull('integration_id'))
+                    ->visible(fn (): bool => static::monitors()),
+            ])
+            ->headerActions([
+                Actions\Action::make('refreshAll')
+                    ->label('Perbarui status')
+                    ->icon('heroicon-o-arrow-path')
+                    ->color('gray')
+                    ->action(fn () => static::refreshVisible()),
+            ])
             ->emptyStateHeading('Belum ada pengajuan')
             ->emptyStateDescription('Pengajuan yang diteruskan ke sistem unit lain (mis. permintaan dokumen ke BUSDEV) muncul di sini beserta tautan lacaknya.')
+            ->recordAction('detail')
             ->actions([
+                Actions\Action::make('detail')
+                    ->label('Detail')
+                    ->icon('heroicon-o-eye')
+                    ->modalHeading(fn (ExternalSubmission $record): string => $record->external_ref.' · '.$record->title)
+                    ->modalDescription('Data ditarik langsung dari sistem tujuan; helpdesk tidak menyimpan isinya.')
+                    ->modalContent(fn (ExternalSubmission $record) => static::detailView($record))
+                    ->modalSubmitAction(false)
+                    ->modalCancelActionLabel('Tutup')
+                    ->slideOver(),
                 Actions\Action::make('track')
                     ->label('Lacak progres')
                     ->icon('heroicon-o-arrow-top-right-on-square')
@@ -106,24 +165,56 @@ class ExternalSubmissionResource extends Resource
     /** Ambil status terbaru dari sistem tujuan (GET {base}/tickets/{ref}). */
     public static function refreshStatus(ExternalSubmission $submission): void
     {
-        $integration = $submission->integration;
-
         try {
-            $snapshot = ExternalSystemClient::for($integration)->ticket($submission->external_ref);
+            app(ExternalSubmissionSync::class)->pull($submission);
         } catch (ExternalSystemException $exception) {
             Notification::make()->title('Status belum bisa diperbarui')->body($exception->getMessage())->warning()->send();
 
             return;
         }
 
-        $submission->forceFill([
-            'status_code' => (string) $snapshot['status']['code'],
-            'status_label' => (string) $snapshot['status']['label'],
-            'track_url' => ExternalTicketSnapshot::resolveTrackUrl($snapshot['track_url'] ?? null, $integration->base_url) ?? $submission->track_url,
-            'status_checked_at' => now(),
-        ])->save();
-
         Notification::make()->title('Status: '.$submission->status_label)->success()->send();
+    }
+
+    /** Tarik status semua pengajuan yang terlihat dan belum selesai. */
+    public static function refreshVisible(): void
+    {
+        $result = app(ExternalSubmissionSync::class)->refreshUnfinished(static::getEloquentQuery(), self::REFRESH_LIMIT, self::REFRESH_BUDGET_SECONDS);
+
+        $notification = Notification::make()
+            ->title($result['updated'] > 0 || $result['failed'] === 0
+                ? $result['updated'].' status pengajuan diperbarui'
+                : 'Status belum bisa diperbarui');
+
+        if ($result['failed'] + $result['skipped'] > 0) {
+            $notification->body(($result['failed'] + $result['skipped']).' pengajuan belum bisa dicek; sistem tujuan mungkin sedang tidak tersedia.')->warning();
+        } else {
+            $notification->success();
+        }
+
+        $notification->send();
+    }
+
+    /**
+     * Isi modal detail: snapshot ditarik langsung dari sistem tujuan dan
+     * hanya ditampilkan, tidak disimpan (kecuali status jejaknya).
+     */
+    public static function detailView(ExternalSubmission $submission): View
+    {
+        $snapshot = null;
+        $error = null;
+
+        try {
+            $snapshot = app(ExternalSubmissionSync::class)->pull($submission);
+        } catch (ExternalSystemException $exception) {
+            $error = $exception->getMessage();
+        }
+
+        return view('filament.external-submissions.detail', [
+            'submission' => $submission,
+            'snapshot' => $snapshot ? ExternalSubmissionDetail::fromSnapshot($snapshot) : null,
+            'error' => $error,
+        ]);
     }
 
     public static function canViewAny(): bool

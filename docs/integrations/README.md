@@ -59,10 +59,18 @@ sampai helpdesk mendaftarkan webhook baru. Sistem tanpa kode koneksi tetap bisa 
   di status. Kategori yang sengaja dihapus admin tidak dianggap baru.
 - **Tes koneksi** menjalankan tes menyeluruh: token dan kategori, form setiap kategori yang dipetakan
   (dimuat dan divalidasi), lalu webhook bolak-balik (§4.2).
-- **Pengajuan Saya.** Setiap pengajuan pass-through meninggalkan jejak ringan di helpdesk
-  (`external_submissions`: kode referensi, judul, status terakhir, `track_url`), bukan isi tiketnya.
-  Pelapor melihat miliknya sendiri, admin global melihat semua; "Perbarui status" memanggil
-  `GET {base}/tickets/{ref}`.
+- **Pengajuan Saya / Pengajuan Terintegrasi.** Setiap pengajuan pass-through meninggalkan jejak ringan
+  di helpdesk (`external_submissions`: kode referensi, judul, status terakhir, `track_url`), bukan isi
+  tiketnya. Pelapor melihat miliknya sendiri ("Pengajuan Saya"); anggota unit tujuan (mis. BUSDEV) dan
+  admin global memantau semua pengajuan ke unitnya ("Pengajuan Terintegrasi"), sama seperti aturan
+  lihat tiket biasa. **Detail** (ringkasan, item, riwayat, komentar, file) selalu ditarik langsung lewat
+  `GET {base}/tickets/{ref}` saat dibuka dan tidak disimpan, sehingga data tidak ganda. "Perbarui status"
+  menarik status pengajuan yang terlihat dan belum selesai (maks. 30 per klik / ±20 detik), dan
+  `php artisan integrations:refresh-submissions` (terjadwal tiap 10 menit, maks. 200 per putaran,
+  yang paling lama tidak dicek lebih dulu) menjaga status di daftar tetap mutakhir karena sistem tujuan
+  tidak mengirim webhook untuk pengajuan pass-through. Integrasi yang sedang tidak tersedia dilewati
+  untuk sisa putaran (barisnya digeser ke belakang antrean); snapshot satu ref yang menyalahi kontrak hanya
+  menggagalkan baris itu.
 - **Sinkron kategori** (aksi per integrasi) menambahkan kategori aktif baru ke setiap unit yang memakai
   integrasi itu. Kategori yang dihapus admin tidak dipulihkan, dan kategori yang hilang di sistem tujuan
   tidak dihapus, hanya dilaporkan.
