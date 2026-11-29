@@ -260,6 +260,7 @@ final class HelpdeskWhatsAppMessage
     private static function excerpt(Ticket $ticket, int $max = 240): ?string
     {
         $text = html_entity_decode(strip_tags((string) $ticket->description), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        // Tiket lama dari form publik masih membawa catatan ini di deskripsinya.
         $text = trim(preg_replace('/Dilaporkan via Form Publik/u', '', $text) ?? $text);
         $text = trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
         if ($text === '') {
