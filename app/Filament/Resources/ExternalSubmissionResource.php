@@ -4,10 +4,13 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\ExternalSubmissionResource\Pages;
 use App\Models\ExternalSubmission;
+use App\Models\Unit;
+use App\Models\User;
 use App\Services\Integrations\External\ExternalSubmissionDetail;
 use App\Services\Integrations\External\ExternalSubmissionSync;
 use App\Services\Integrations\External\ExternalSystemException;
 use Filament\Actions;
+use Filament\Navigation\NavigationItem;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
@@ -17,24 +20,21 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Pengajuan yang diteruskan ke sistem eksternal (pass-through), mis.
- * permintaan dokumen BUSDEV ke Modul OD. Helpdesk tidak menyimpan isinya:
+ * Tiket unit yang memakai sistem eksternal (pass-through), mis. permintaan
+ * dokumen BUSDEV yang diproses di Modul OD. Helpdesk tidak menyimpan isinya:
  * daftar ini hanya berisi jejak (kode referensi, status terakhir, tautan
  * lacak), dan detailnya ditarik langsung dari sistem tujuan saat dibuka.
  *
- * Pelapor melihatnya sebagai "Pengajuan Saya"; anggota unit tujuan dan
- * admin global memantau semua pengajuan ke unitnya ("Pengajuan Terintegrasi").
- * Hanya baca: tidak ada buat/ubah/hapus.
+ * Tidak punya menu sendiri: setiap unit berintegrasi tampil sebagai
+ * sub-menu "Tiket {unit}" di bawah menu Tiket. Pelapor melihat tiketnya
+ * sendiri, anggota unit tujuan dan admin global memantau semua tiket ke
+ * unitnya. Hanya baca: tidak ada buat/ubah/hapus.
  */
 class ExternalSubmissionResource extends Resource
 {
     protected static ?string $model = ExternalSubmission::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-paper-airplane';
-
-    protected static string|\BackedEnum|null $activeNavigationIcon = 'heroicon-s-paper-airplane';
-
-    protected static ?int $navigationSort = 4;
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-arrow-top-right-on-square';
 
     /** Batas tarik status sekali klik agar halaman tidak menunggu terlalu lama. */
     private const REFRESH_LIMIT = 30;
@@ -42,25 +42,54 @@ class ExternalSubmissionResource extends Resource
     /** Batas lama tarik status sekali klik (detik), di bawah timeout proxy. */
     private const REFRESH_BUDGET_SECONDS = 20.0;
 
-    protected static ?string $modelLabel = 'Pengajuan';
+    protected static ?string $modelLabel = 'Tiket eksternal';
 
-    protected static ?string $pluralModelLabel = 'Pengajuan Saya';
+    protected static ?string $pluralModelLabel = 'Tiket Eksternal';
 
-    protected static ?string $navigationLabel = 'Pengajuan Saya';
+    protected static ?string $slug = 'tiket-eksternal';
 
-    protected static ?string $slug = 'pengajuan-saya';
-
-    public static function getNavigationLabel(): string
+    /**
+     * Satu sub-menu per unit berintegrasi yang tiketnya bisa dilihat
+     * pengguna, di bawah menu Tiket: "Tiket BUSDEV", dst.
+     *
+     * @return array<NavigationItem>
+     */
+    public static function getNavigationItems(): array
     {
-        return static::monitors() ? 'Pengajuan Terintegrasi' : 'Pengajuan Saya';
+        $user = auth()->user();
+        if (! $user) {
+            return [];
+        }
+
+        $parent = TicketResource::getNavigationLabel();
+        $route = static::getNavigationItemActiveRoutePattern();
+
+        return ExternalSubmission::navigationUnitsFor($user)
+            ->values()
+            ->map(fn (Unit $unit, int $index): NavigationItem => NavigationItem::make('Tiket '.$unit->name)
+                ->parentItem($parent)
+                ->icon(static::getNavigationIcon())
+                ->sort($index)
+                ->badge(static::unitBadge($user, $unit))
+                ->badgeTooltip('Tiket yang belum selesai di sistem tujuan')
+                ->isActiveWhen(fn (): bool => original_request()->routeIs($route)
+                    && (int) original_request()->query('unit') === $unit->getKey())
+                ->url(static::getUrl('index', ['unit' => $unit->getKey()])))
+            ->all();
     }
 
-    public static function getPluralModelLabel(): string
+    private static function unitBadge(User $user, Unit $unit): ?string
     {
-        return static::getNavigationLabel();
+        $count = cache()->remember(
+            "nav_badge_external_{$user->getKey()}_{$unit->getKey()}",
+            30,
+            fn (): int => ExternalSubmission::query()->visibleTo($user)->where('unit_id', $unit->getKey())->unfinished()->count(),
+        );
+
+        return $count > 0 ? (string) $count : null;
     }
 
-    /** Pengguna ini memantau pengajuan orang lain (unit tujuan / admin global). */
+    /** Pengguna ini memantau tiket orang lain (unit tujuan / admin global). */
     public static function monitors(): bool
     {
         return ExternalSubmission::isMonitor(auth()->user());
@@ -127,7 +156,7 @@ class ExternalSubmissionResource extends Resource
                 Tables\Filters\SelectFilter::make('unit_id')
                     ->label('Unit tujuan')
                     ->relationship('unit', 'name', fn (Builder $query): Builder => $query->whereNotNull('integration_id'))
-                    ->visible(fn (): bool => static::monitors()),
+                    ->visible(fn ($livewire): bool => static::monitors() && blank($livewire->unit ?? null)),
             ])
             ->headerActions([
                 Actions\Action::make('refreshAll')
@@ -136,8 +165,8 @@ class ExternalSubmissionResource extends Resource
                     ->color('gray')
                     ->action(fn () => static::refreshVisible()),
             ])
-            ->emptyStateHeading('Belum ada pengajuan')
-            ->emptyStateDescription('Pengajuan yang diteruskan ke sistem unit lain (mis. permintaan dokumen ke BUSDEV) muncul di sini beserta tautan lacaknya.')
+            ->emptyStateHeading('Belum ada tiket')
+            ->emptyStateDescription('Tiket ke unit yang memakai sistem sendiri muncul di sini beserta tautan lacaknya. Rinciannya ditarik langsung dari sistem tersebut.')
             ->recordAction('detail')
             ->actions([
                 Actions\Action::make('detail')

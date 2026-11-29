@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
 /**
@@ -116,6 +117,41 @@ class ExternalSubmission extends Model
         return $unitIds !== []
             && (Unit::query()->whereKey($unitIds)->whereNotNull('integration_id')->exists()
                 || self::query()->whereIn('unit_id', $unitIds)->exists());
+    }
+
+    /**
+     * Unit berintegrasi yang tampil sebagai sub-menu "Tiket {unit}" bagi
+     * pengguna: unit yang ia layani (admin global: semua unit berintegrasi),
+     * ditambah unit tujuan tiket yang pernah ia kirim.
+     *
+     * @return Collection<int, Unit>
+     */
+    public static function navigationUnitsFor(User $user): Collection
+    {
+        $global = $user->hasGlobalTicketAccess();
+        $served = $user->canProcessTickets() ? $user->assignedUnitIds() : [];
+
+        return Unit::query()
+            ->where(function (Builder $query) use ($user, $global, $served): void {
+                if ($global) {
+                    $query->whereNotNull('integration_id')
+                        ->orWhereIn('id', self::query()->select('unit_id')->whereNotNull('unit_id'));
+
+                    return;
+                }
+
+                $query->whereIn('id', self::query()->select('unit_id')->where('user_id', $user->getKey())->whereNotNull('unit_id'));
+
+                if ($served !== []) {
+                    $query->orWhere(fn (Builder $query): Builder => $query
+                        ->whereKey($served)
+                        ->where(fn (Builder $query): Builder => $query
+                            ->whereNotNull('integration_id')
+                            ->orWhereIn('id', self::query()->select('unit_id')->whereNotNull('unit_id'))));
+                }
+            })
+            ->orderBy('name')
+            ->get(['id', 'name']);
     }
 
     /**

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Filament\Resources\ExternalSubmissionResource;
 use App\Filament\Resources\ExternalSubmissionResource\Pages\ManageExternalSubmissions;
+use App\Filament\Resources\TicketResource;
 use App\Models\ExternalSubmission;
 use App\Models\Integration;
 use App\Models\ProblemCategory;
@@ -21,7 +22,7 @@ use Tests\Concerns\CreatesHelpdeskIntegrationSchema;
 use Tests\TestCase;
 
 /**
- * "Pengajuan Saya": jejak pengajuan pass-through (kode referensi + tautan
+ * Menu "Tiket {unit}": jejak pengajuan pass-through (kode referensi + tautan
  * lacak) tanpa menyimpan isi tiketnya di helpdesk.
  */
 class ExternalSubmissionTest extends TestCase
@@ -134,18 +135,18 @@ class ExternalSubmissionTest extends TestCase
         $toBusdev = [$this->submission($rina, 'IK-RINA'), $this->submission($budi, 'IK-BUDI')];
 
         $this->actingAs($busdev);
-        $this->assertSame('Pengajuan Terintegrasi', ExternalSubmissionResource::getNavigationLabel());
+        $this->assertSame(['Tiket BUSDEV'], $this->navLabels());
         Livewire::test(ManageExternalSubmissions::class)
             ->assertCanSeeTableRecords($toBusdev)
             ->assertTableColumnVisible('user.name');
 
         // Anggota unit lain (tanpa integrasi) tidak ikut memantau.
         $this->actingAs($itStaff);
-        $this->assertSame('Pengajuan Saya', ExternalSubmissionResource::getNavigationLabel());
+        $this->assertSame([], $this->navLabels(), 'Tidak ada sub-menu bila tidak punya tiket eksternal.');
         Livewire::test(ManageExternalSubmissions::class)->assertCanNotSeeTableRecords($toBusdev);
 
         $this->actingAs($rina);
-        $this->assertSame('Pengajuan Saya', ExternalSubmissionResource::getNavigationLabel());
+        $this->assertSame(['Tiket BUSDEV'], $this->navLabels(), 'Pelapor melihat unit tujuan tiketnya.');
         Livewire::test(ManageExternalSubmissions::class)
             ->assertCanSeeTableRecords([$toBusdev[0]])
             ->assertCanNotSeeTableRecords([$toBusdev[1]])
@@ -243,6 +244,40 @@ class ExternalSubmissionTest extends TestCase
 
         $this->assertSame('done', $good->fresh()->status_code);
         $this->assertSame('open', $bad->fresh()->status_code);
+    }
+
+    public function test_each_integrated_unit_is_a_sub_menu_of_tiket_scoped_to_that_unit(): void
+    {
+        $legal = Unit::query()->create(['name' => 'LEGAL', 'integration_id' => $this->integration->id]);
+        $legalCategory = ProblemCategory::query()->create(['unit_id' => $legal->id, 'name' => 'Kontrak', 'external_key' => 'KT']);
+        $admin = $this->user('admin@example.test', 'Super Admin');
+        $rina = $this->user('rina@example.test', 'User');
+        $toBusdev = $this->submission($rina, 'IK-20');
+        $toLegal = $this->submission($rina, 'KT-1');
+        $toLegal->forceFill(['unit_id' => $legalCategory->unit_id])->save();
+
+        $this->actingAs($admin);
+        $items = ExternalSubmissionResource::getNavigationItems();
+        $this->assertSame(['Tiket BUSDEV', 'Tiket LEGAL'], array_map(fn ($item) => $item->getLabel(), $items));
+        $this->assertSame(TicketResource::getNavigationLabel(), $items[0]->getParentItem());
+        $this->assertStringContainsString('/admin/tiket-eksternal?unit='.$this->category->unit_id, $items[0]->getUrl());
+        $this->assertSame('1', $items[0]->getBadge(), 'Badge = tiket yang belum selesai.');
+
+        Livewire::withQueryParams(['unit' => $legal->id])
+            ->test(ManageExternalSubmissions::class)
+            ->assertSee('Tiket LEGAL')
+            ->assertCanSeeTableRecords([$toLegal])
+            ->assertCanNotSeeTableRecords([$toBusdev]);
+
+        $this->get('/admin/pengajuan-saya')->assertRedirect('/admin/tiket-eksternal');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function navLabels(): array
+    {
+        return array_map(fn ($item): string => $item->getLabel(), ExternalSubmissionResource::getNavigationItems());
     }
 
     private function submission(User $user, string $ref): ExternalSubmission
