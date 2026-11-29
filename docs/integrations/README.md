@@ -1,4 +1,4 @@
-# Integrasi Sistem Eksternal (Custom Integration) — Kontrak v1
+# Integrasi Sistem Eksternal (Custom Integration) — Kontrak v1 (s.d. v1.3)
 
 Helpdesk adalah **pintu depan** untuk semua permintaan. Unit yang punya sistem internal sendiri
 (contoh: BUSDEV → Modul OD) bisa memasang sistemnya ke helpdesk. Pelapor tetap mengisi form
@@ -59,19 +59,19 @@ sampai helpdesk mendaftarkan webhook baru. Sistem tanpa kode koneksi tetap bisa 
   di status. Kategori yang sengaja dihapus admin tidak dianggap baru.
 - **Tes koneksi** menjalankan tes menyeluruh: token dan kategori, form setiap kategori yang dipetakan
   (dimuat dan divalidasi), lalu webhook bolak-balik (§4.2).
-- **Menu Tiket → "Tiket {unit}".** Setiap pengajuan pass-through meninggalkan jejak ringan
-  di helpdesk (`external_submissions`: kode referensi, judul, status terakhir, `track_url`), bukan isi
-  tiketnya. Setiap unit berintegrasi tampil sebagai sub-menu di bawah menu **Tiket** (mis. "Tiket BUSDEV",
-  `/admin/tiket-eksternal?unit={id}`), dengan badge jumlah tiket yang belum selesai. Pelapor melihat
-  tiketnya sendiri; anggota unit tujuan dan admin global memantau semua tiket ke unitnya, sama seperti
-  aturan lihat tiket biasa. Alamat lama `/admin/pengajuan-saya` dialihkan ke sini. **Detail** (ringkasan, item, riwayat, komentar, file) selalu ditarik langsung lewat
-  `GET {base}/tickets/{ref}` saat dibuka dan tidak disimpan, sehingga data tidak ganda. "Perbarui status"
-  menarik status pengajuan yang terlihat dan belum selesai (maks. 30 per klik / ±20 detik), dan
+- **Menu Tiket → "Tiket {unit}".** Setiap unit berintegrasi tampil sebagai sub-menu di bawah menu
+  **Tiket** (mis. "Tiket BUSDEV", `/admin/tiket-eksternal?unit={id}`) dengan badge jumlah tiket yang
+  belum selesai. Sejak v1.3 daftarnya ditarik **langsung** dari `GET {base}/tickets` (§3.5), jadi
+  permintaan yang diajukan langsung di sistem tujuan juga tampil; **Detail** (ringkasan, item, riwayat,
+  komentar, file) ditarik lewat `GET {base}/tickets/{ref}` saat dibuka. Keduanya tidak disimpan,
+  sehingga data tidak ganda (rincian perilaku di §5). Pengajuan yang dikirim lewat helpdesk tetap
+  meninggalkan jejak ringan (`external_submissions`: kode referensi, judul, status terakhir,
+  `track_url`) untuk menentukan tiket mana yang boleh dilihat pelapor dan sebagai daftar cadangan saat
+  sistem tujuan tidak tersedia. Alamat lama `/admin/pengajuan-saya` dialihkan ke sini.
   `php artisan integrations:refresh-submissions` (terjadwal tiap 10 menit, maks. 200 per putaran,
-  yang paling lama tidak dicek lebih dulu) menjaga status di daftar tetap mutakhir karena sistem tujuan
-  tidak mengirim webhook untuk pengajuan pass-through. Integrasi yang sedang tidak tersedia dilewati
-  untuk sisa putaran (barisnya digeser ke belakang antrean); snapshot satu ref yang menyalahi kontrak hanya
-  menggagalkan baris itu.
+  yang paling lama tidak dicek lebih dulu) menjaga status jejak itu tetap mutakhir. Integrasi yang
+  sedang tidak tersedia dilewati untuk sisa putaran (barisnya digeser ke belakang antrean); snapshot
+  satu ref yang menyalahi kontrak hanya menggagalkan baris itu.
 - **Sinkron kategori** (aksi per integrasi) menambahkan kategori aktif baru ke setiap unit yang memakai
   integrasi itu. Kategori yang dihapus admin tidak dipulihkan, dan kategori yang hilang di sistem tujuan
   tidak dihapus, hanya dilaporkan.
@@ -211,6 +211,11 @@ Respons **201** (baru) / **200** (replay idempotensi):
 { "data": { /* TicketSnapshot */ } }
 ```
 
+Sejak v1.3 endpoint ini melayani tiket dari **sumber apa pun** (diajukan lewat helpdesk maupun
+langsung di sistem eksternal), termasuk yang sudah dihapus (soft delete → `cancelled`, label mis.
+"Dihapus"). **404** hanya bila kode tidak ada sama sekali. Helpdesk memakainya untuk modal
+**Detail** di daftar "Tiket {unit}" (§5).
+
 **TicketSnapshot**
 
 ```json
@@ -233,6 +238,54 @@ berhasil diteruskan, helpdesk menampilkan konfirmasi sukses berisi kode referens
 serta tombol **"Lacak progres"** ke URL ini. Hanya dipakai bila berskema http(s) dan host-nya sama
 dengan `base_url` integrasi. Bangun `track_url` dari alamat publik sistem eksternal (mis. `APP_URL`),
 bukan host permintaan API, dan pakai host publik yang sama untuk `base_url`.
+
+### 3.5 `GET {base}/tickets` (v1.3)
+
+Daftar tiket sistem eksternal untuk menu "Tiket {unit}" helpdesk, ditarik **langsung** saat halaman
+dibuka (helpdesk tidak menyalin isinya). Auth dan throttle sama dengan endpoint v1 lain.
+
+| Query | Keterangan |
+|---|---|
+| `page` | int ≥ 1, bawaan 1 |
+| `per_page` | int 1..100, bawaan 25 |
+| `q` | string ≤ 100, pencarian tanpa membedakan huruf besar/kecil pada kode, nama pemohon, dan judul proses |
+| `status` | `open` / `in_progress` / `done` / `cancelled`: saring menurut kode status ternormalisasi (aturan sama dengan `TicketSnapshot.status`) |
+| `refs[]` | maks. 200 kode: hanya tiket dengan kode ini (dipakai helpdesk untuk pelapor yang hanya boleh melihat tiketnya sendiri) |
+
+Semua sumber (`web` dan `helpdesk`) disertakan, tiket yang dihapus (soft delete) **tidak**.
+Urutan terbaru dulu (`created_at` desc, `id` desc). Parameter tidak valid → **422** (format Laravel).
+
+```json
+{
+  "data": [ {
+    "ref": "IK-20261127-BXAJ",
+    "url": "https://... (halaman internal, sama dengan url snapshot)",
+    "track_url": "https://... (halaman lacak, aturan sama dengan track_url snapshot)",
+    "title": "IK Penerimaan Barang",
+    "category": { "key": "IK", "name": "Instruksi Kerja" },
+    "reporter": { "name": "RIZAL HAMDI", "department": "Human Capital Management", "business_entity": "PT CVTOP" },
+    "priority": "Medium",
+    "status": { "code": "open", "label": "Pengajuan diterima" },
+    "progress": 0,
+    "source": "web",
+    "created_at": "2026-11-27T09:00:00+07:00",
+    "updated_at": "2026-11-27T09:00:00+07:00"
+  } ],
+  "meta": { "current_page": 1, "per_page": 25, "total": 8, "last_page": 1,
+            "counts": { "open": 3, "in_progress": 1, "done": 4, "cancelled": 0 } }
+}
+```
+
+- `title` = judul proses digabung `", "`, atau nama kategori bila tidak ada proses.
+- `priority` dan `progress` (0..100) boleh `null`; `source` = `web` | `helpdesk`.
+- `meta.counts` dihitung atas **semua** tiket (tidak terhapus) yang cocok dengan `q` dan `refs[]`,
+  **tanpa** filter `status`; helpdesk memakai `open + in_progress` sebagai badge sub-menu.
+- Helpdesk memperlakukan respons secara defensif: baris tanpa `ref` valid (≤ 100 karakter) atau
+  dengan kode status tak dikenal dibuang, `ref` ganda diabaikan, `url` hanya dipakai bila http(s),
+  `track_url` hanya bila http(s) dan satu host dengan `base_url`, `progress` dibatasi 0..100,
+  karakter format tak terlihat dibuang dari teks.
+- Sistem yang belum menyediakan endpoint ini (404/405) tetap kompatibel: helpdesk kembali ke
+  daftar jejak pengajuannya sendiri (§5).
 
 ## 4. Webhook sistem eksternal → helpdesk
 
@@ -351,6 +404,32 @@ begitu URL yang salah alamat atau rahasia yang tidak cocok langsung ketahuan. 40
   form satu halaman tetap wajib berjudul. "Form wizard" = form kategori punya `steps` **atau** unit
   yang form pembukanya punya `steps` (kategori tanpa `steps` di unit wizard juga diturunkan).
 - File tidak disimpan di helpdesk; diteruskan langsung ke sistem eksternal.
+- **Daftar "Tiket {unit}" (v1.3):** setiap unit berintegrasi tampil sebagai sub-menu "Tiket {unit}"
+  di bawah menu Tiket (`/admin/tiket-eksternal?unit={id}`; tanpa `?unit=` diarahkan ke unit pertama
+  yang boleh dilihat, unit yang tidak boleh dilihat → 403). Tabelnya ditarik **langsung** dari
+  `GET {base}/tickets` integrasi unit itu, jadi permintaan yang diajukan langsung di sistem
+  eksternal (atau sebelum lewat helpdesk) juga tampil, tanpa disalin ke helpdesk. Kolom mengikuti
+  sistem eksternal: Kode (tautan `url`, tab baru; keterangan `kategori · tanggal`), Pemohon
+  (keterangan `departemen · badan usaha`), Proses, Prioritas, Status (badge: `done` hijau,
+  `in_progress` biru, `cancelled` merah, `open` abu-abu), Progres. Kotak cari → `q`, filter Status →
+  `status`, paginasi → `page`/`per_page` (10/25/50/100).
+  - **Siapa melihat apa:** admin global dan anggota unit itu melihat **semua** tiket integrasinya
+    (catatan: unit lain yang memakai integrasi yang sama melihat daftar yang sama, karena kontrak
+    tidak menyaring per unit). Pengguna lain hanya melihat ref dari jejak `external_submissions`
+    miliknya untuk unit itu (dikirim sebagai `refs[]`, dan disaring ulang di helpdesk); tanpa jejak,
+    daftar kosong tanpa memanggil sistem eksternal.
+  - **Detail** membuka slide-over berisi snapshot `GET {base}/tickets/{ref}` (sumber apa pun). Bila ref
+    itu punya jejak lokal, status jejaknya ikut diperbarui. Tombol **"Lacak progres"** memakai
+    `track_url`.
+  - **Cadangan:** bila integrasi nonaktif, sistem eksternal belum menyediakan daftar (404/405), atau
+    sedang tidak tersedia (5xx, timeout, respons tidak sesuai kontrak), tabel memakai jejak
+    `external_submissions` unit itu (sesuai visibilitas di atas) dengan pemberitahuan di atas tabel.
+  - **Badge sub-menu:** bagi yang melihat semua tiket, `meta.counts.open + in_progress` dari
+    `GET {base}/tickets?per_page=1` yang di-cache 120 detik per integrasi (kegagalan juga di-cache
+    agar sidebar tidak menunggu sistem yang mati); selain itu, atau bila gagal, jumlah jejak lokal
+    yang belum selesai.
+  - Perintah terjadwal `integrations:refresh-submissions` tetap memperbarui status jejak lokal
+    (dipakai badge pelapor dan daftar cadangan).
 - **Lihat tiket:** menampilkan snapshot (status, item, timeline, komentar, file). Tombol "Muat ulang"
   mengambil `GET tickets/{ref}`.
 - Tiket eksternal tidak bisa diproses/diselesaikan/dipindah dari helpdesk; status hanya berubah

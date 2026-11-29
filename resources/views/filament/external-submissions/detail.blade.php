@@ -1,4 +1,4 @@
-{{-- Detail pengajuan pass-through: ditarik langsung dari sistem tujuan, tidak disimpan di helpdesk. --}}
+{{-- Detail tiket sistem tujuan (sumber apa pun): ditarik langsung, tidak disimpan di helpdesk. --}}
 @php
     $statusColor = fn (?string $code): string => match ($code) {
         'done' => 'success',
@@ -14,40 +14,54 @@
     <x-filament::section compact>
         <dl style="display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1rem; margin: 0;">
             <dt style="{{ $muted }}">Kode referensi</dt>
-            <dd style="margin: 0; font-weight: 500;">{{ $submission->external_ref }}</dd>
+            <dd style="margin: 0; font-weight: 500;">{{ $record['ref'] }}</dd>
 
             <dt style="{{ $muted }}">Unit tujuan</dt>
-            <dd style="margin: 0;">{{ $submission->unit?->name ?? '-' }}@if ($submission->integration) <span style="{{ $muted }}">· {{ $submission->integration->name }}</span>@endif</dd>
+            <dd style="margin: 0;">{{ $unitName ?? '-' }}@if ($integrationName) <span style="{{ $muted }}">· {{ $integrationName }}</span>@endif</dd>
 
             <dt style="{{ $muted }}">Kategori</dt>
-            <dd style="margin: 0;">{{ $submission->category_name ?? '-' }}</dd>
+            <dd style="margin: 0;">{{ $record['category_name'] ?? $record['category_key'] ?? '-' }}</dd>
 
-            <dt style="{{ $muted }}">Pelapor</dt>
-            <dd style="margin: 0;">{{ $submission->user?->name ?? '-' }}</dd>
+            <dt style="{{ $muted }}">Pemohon</dt>
+            <dd style="margin: 0;">
+                {{ $record['reporter_name'] ?? '-' }}
+                @if (filled($record['reporter_department'] ?? null) || filled($record['reporter_business_entity'] ?? null))
+                    <span style="{{ $muted }} display: block;">{{ collect([$record['reporter_department'] ?? null, $record['reporter_business_entity'] ?? null])->filter()->implode(' · ') }}</span>
+                @endif
+            </dd>
 
-            <dt style="{{ $muted }}">Dikirim</dt>
-            <dd style="margin: 0;">{{ $submission->created_at?->format('d M Y H:i') ?? '-' }}</dd>
+            @if (filled($record['priority'] ?? null))
+                <dt style="{{ $muted }}">Prioritas</dt>
+                <dd style="margin: 0;">{{ $record['priority'] }}</dd>
+            @endif
+
+            <dt style="{{ $muted }}">Diajukan</dt>
+            <dd style="margin: 0;">{{ $createdAt ?? '-' }}</dd>
 
             <dt style="{{ $muted }}">Status</dt>
             <dd style="margin: 0; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                <x-filament::badge :color="$statusColor($snapshot['status_code'] ?? $submission->status_code)">
-                    {{ $snapshot['status_label'] ?? $submission->status_label ?? '-' }}
+                <x-filament::badge :color="$statusColor(($snapshot['status_code'] ?? null) ?: ($record['status_code'] ?? null))">
+                    {{ ($snapshot['status_label'] ?? null) ?: ($record['status_label'] ?? '-') }}
                 </x-filament::badge>
+                @if (! $snapshot && filled($record['progress'] ?? null))
+                    <span style="{{ $muted }}">{{ (int) $record['progress'] }}%</span>
+                @endif
                 @if ($snapshot && $snapshot['updated_at'] !== '')
                     <span style="{{ $muted }}">diperbarui {{ $snapshot['updated_at'] }}</span>
                 @endif
             </dd>
         </dl>
 
-        @if ($submission->track_url || ($snapshot['url'] ?? null))
+        @php($internalUrl = ($snapshot['url'] ?? null) ?: ($record['url'] ?? null))
+        @if ($trackUrl || $internalUrl)
             <div style="display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1rem;">
-                @if ($submission->track_url)
-                    <x-filament::link :href="$submission->track_url" target="_blank" rel="noopener noreferrer" icon="heroicon-o-arrow-top-right-on-square">
+                @if ($trackUrl)
+                    <x-filament::link :href="$trackUrl" target="_blank" rel="noopener noreferrer" icon="heroicon-o-arrow-top-right-on-square">
                         Lacak progres
                     </x-filament::link>
                 @endif
-                @if ($snapshot['url'] ?? null)
-                    <x-filament::link :href="$snapshot['url']" target="_blank" rel="noopener noreferrer" icon="heroicon-o-arrow-top-right-on-square" color="gray">
+                @if ($internalUrl)
+                    <x-filament::link :href="$internalUrl" target="_blank" rel="noopener noreferrer" icon="heroicon-o-arrow-top-right-on-square" color="gray">
                         Buka di sistem tujuan
                     </x-filament::link>
                 @endif

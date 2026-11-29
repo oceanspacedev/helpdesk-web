@@ -97,29 +97,6 @@ class ExternalSubmission extends Model
     }
 
     /**
-     * Pengguna memantau pengajuan unit lain (bukan hanya miliknya sendiri):
-     * admin global atau anggota unit yang memakai integrasi.
-     */
-    public static function isMonitor(?User $user): bool
-    {
-        if (! $user) {
-            return false;
-        }
-
-        if ($user->hasGlobalTicketAccess()) {
-            return true;
-        }
-
-        $unitIds = $user->canProcessTickets() ? $user->assignedUnitIds() : [];
-
-        // Selaras dengan scopeVisibleTo: unit yang integrasinya dilepas tetap
-        // memantau pengajuan lamanya.
-        return $unitIds !== []
-            && (Unit::query()->whereKey($unitIds)->whereNotNull('integration_id')->exists()
-                || self::query()->whereIn('unit_id', $unitIds)->exists());
-    }
-
-    /**
      * Unit berintegrasi yang tampil sebagai sub-menu "Tiket {unit}" bagi
      * pengguna: unit yang ia layani (admin global: semua unit berintegrasi),
      * ditambah unit tujuan tiket yang pernah ia kirim.
@@ -150,8 +127,9 @@ class ExternalSubmission extends Model
                             ->orWhereIn('id', self::query()->select('unit_id')->whereNotNull('unit_id'))));
                 }
             })
+            ->with('integration')
             ->orderBy('name')
-            ->get(['id', 'name']);
+            ->get(['id', 'name', 'integration_id']);
     }
 
     /**

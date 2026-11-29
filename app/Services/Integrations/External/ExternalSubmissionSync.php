@@ -3,6 +3,7 @@
 namespace App\Services\Integrations\External;
 
 use App\Models\ExternalSubmission;
+use App\Models\Integration;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -28,6 +29,35 @@ class ExternalSubmissionSync
 
         $snapshot = ExternalSystemClient::for($integration)->ticket($submission->external_ref);
         $submission->applySnapshot($snapshot);
+
+        return $snapshot;
+    }
+
+    /**
+     * Ambil snapshot satu ref langsung dari sistem tujuan (sumber apa pun,
+     * termasuk yang tidak pernah lewat helpdesk). Bila ref itu punya jejak
+     * di external_submissions, status jejaknya ikut diperbarui.
+     *
+     * @return array<string, mixed> TicketSnapshot ternormalisasi
+     *
+     * @throws ExternalSystemException
+     */
+    public function pullRef(?Integration $integration, string $ref): array
+    {
+        if (! $integration || ! $integration->is_active) {
+            throw new ExternalUnavailableException('Integrasi sistem tujuan sedang nonaktif.');
+        }
+
+        $snapshot = ExternalSystemClient::for($integration)->ticket($ref);
+
+        ExternalSubmission::query()
+            ->where('integration_id', $integration->getKey())
+            ->where('external_ref', $ref)
+            ->get()
+            ->each(function (ExternalSubmission $submission) use ($integration, $snapshot): void {
+                $submission->setRelation('integration', $integration);
+                $submission->applySnapshot($snapshot);
+            });
 
         return $snapshot;
     }
