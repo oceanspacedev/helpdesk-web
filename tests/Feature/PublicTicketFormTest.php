@@ -416,7 +416,7 @@ class PublicTicketFormTest extends TestCase
         $this->assertSame($this->category->id, $ticket->problem_category_id);
         $this->assertSame($this->priority->id, $ticket->priority_id);
         $this->assertSame($this->businessEntity->id, $ticket->business_entities_id);
-        $this->assertStringContainsString('Dilaporkan via Form Publik', $ticket->description);
+        $this->assertStringNotContainsString('Dilaporkan via Form Publik', $ticket->description);
         $this->assertStringNotContainsString('Reporter Ticket', $ticket->description);
         $this->assertStringNotContainsString('6281234500102', $ticket->description);
 

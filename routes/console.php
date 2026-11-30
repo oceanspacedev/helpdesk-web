@@ -33,3 +33,16 @@ Schedule::command('model:prune', ['--model' => [FilamentException::class]])
     ->daily()
     ->onOneServer();
 Schedule::command('horizon:snapshot')->everyFiveMinutes();
+
+// Kesehatan integrasi sistem eksternal: admin dikabari saat terputus / pulih.
+Schedule::command('integrations:check')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();
+
+// Pengajuan pass-through (mis. BUSDEV → Modul OD) tidak dikabari lewat
+// webhook; statusnya ditarik berkala supaya pemantauan di helpdesk mutakhir.
+Schedule::command('integrations:refresh-submissions')
+    ->everyTenMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();
