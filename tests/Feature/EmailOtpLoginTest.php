@@ -10,7 +10,7 @@ use App\Models\User;
 use App\Services\EmailOtpService;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
-use Livewire\Mechanisms\ComponentRegistry;
+use Livewire\Mechanisms\HandleRequests\EndpointResolver;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Tests\Concerns\AssertsRememberedLogin;
 use Tests\TestCase;
@@ -97,11 +97,11 @@ class EmailOtpLoginTest extends TestCase
                 fn (string $class): bool => $class === StartSession::class,
             )->count());
             $this->assertSame(1, collect($middleware)->filter(
-                fn (string $class): bool => is_a($class, VerifyCsrfToken::class, true),
+                fn (string $class): bool => is_a($class, PreventRequestForgery::class, true),
             )->count());
         }
 
-        $this->assertSame(EmailLogin::class, app(ComponentRegistry::class)->getClass('email-login'));
+        $this->assertSame(EmailLogin::class, app('livewire.factory')->resolveComponentClass('email-login'));
     }
 
     public function test_email_login_accepts_a_real_livewire_http_update(): void
@@ -113,7 +113,7 @@ class EmailOtpLoginTest extends TestCase
         preg_match('/wire:snapshot="([^"]+)"/', $html, $matches);
         $snapshot = html_entity_decode($matches[1] ?? '', ENT_QUOTES | ENT_HTML5);
 
-        $this->postJson('/livewire/update', [
+        $this->withHeader('X-Livewire', 'true')->postJson(EndpointResolver::updatePath(), [
             'components' => [[
                 'snapshot' => $snapshot,
                 'updates' => ['data.email' => 'staf@example.test'],

@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Filament\Auth\Pages\EmailLogin;
 use App\Filament\Auth\Pages\PhoneLogin;
+use App\Filament\Livewire\PersonalInfo;
+use App\Filament\Livewire\UpdatePassword;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Policies\ActivityPolicy;
@@ -66,6 +68,8 @@ class AppServiceProvider extends ServiceProvider
     {
         Livewire::component('phone-login', PhoneLogin::class);
         Livewire::component('email-login', EmailLogin::class);
+        Livewire::component('app.filament.livewire.personal-info', PersonalInfo::class);
+        Livewire::component('app.filament.livewire.update-password', UpdatePassword::class);
         ObservabilityAccess::register();
         $this->registerAuthorization();
 

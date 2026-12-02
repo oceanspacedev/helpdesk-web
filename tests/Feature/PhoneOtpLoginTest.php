@@ -14,7 +14,7 @@ use App\Services\WhatsAppGateway;
 use Filament\Facades\Filament;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
+use Livewire\Mechanisms\HandleRequests\EndpointResolver;
 use Tests\Concerns\AssertsRememberedLogin;
 use Tests\TestCase;
 
@@ -123,7 +124,7 @@ class PhoneOtpLoginTest extends TestCase
         preg_match('/wire:snapshot="([^"]+)"/', $html, $matches);
         $snapshot = html_entity_decode($matches[1] ?? '', ENT_QUOTES | ENT_HTML5);
 
-        $this->postJson('/livewire/update', [
+        $this->withHeader('X-Livewire', 'true')->postJson(EndpointResolver::updatePath(), [
             'components' => [[
                 'snapshot' => $snapshot,
                 'updates' => ['data.phone' => '081200009999'],
@@ -148,7 +149,7 @@ class PhoneOtpLoginTest extends TestCase
             fn (string $class): bool => $class === StartSession::class,
         )->count());
         $this->assertSame(1, collect($middleware)->filter(
-            fn (string $class): bool => is_a($class, VerifyCsrfToken::class, true),
+            fn (string $class): bool => is_a($class, PreventRequestForgery::class, true),
         )->count());
     }
 

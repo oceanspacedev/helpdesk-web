@@ -14,6 +14,15 @@ class PersonalInfo extends BasePersonalInfo
      */
     public array $only = ['name'];
 
+    /**
+     * Breezy registers its own component as `personal_info`. Livewire 4 rehydrates
+     * by that name, so this subclass needs a distinct name or the parent form is used.
+     */
+    public function getName()
+    {
+        return 'app.filament.livewire.personal-info';
+    }
+
     protected function getProfileFormComponents(): array
     {
         return [

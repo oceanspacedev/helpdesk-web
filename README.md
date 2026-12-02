@@ -494,8 +494,8 @@ classDiagram
 
 | Komponen | Teknologi |
 |---|---|
-| Backend | PHP `^8.2`, Laravel 12 |
-| Admin UI | Filament 4, Livewire, Mekaya Theme |
+| Backend | PHP `^8.3`, Laravel 13 |
+| Admin UI | Filament 5, Livewire 4, Mekaya Theme |
 | Form publik | Inertia.js 3, Vue 3 |
 | Frontend build | Vite 8, Tailwind CSS 4, Axios |
 | Database | MySQL (default `.env.example`); SQLite in-memory untuk test |
@@ -506,7 +506,7 @@ classDiagram
 | Notifikasi | Mail + WhatsApp gateway (`WAG_URL`, `WAG_TOKEN`) |
 | Queue | Laravel Horizon 5 (`php artisan horizon`, `QUEUE_CONNECTION=redis`) |
 | Logs | [opcodesio/log-viewer](https://github.com/opcodesio/log-viewer) di `/log-viewer` |
-| Test | PHPUnit 11 / `php artisan test` |
+| Test | PHPUnit 12 / `php artisan test` |
 | Formatter | Laravel Pint |
 
 ## Persiapan development

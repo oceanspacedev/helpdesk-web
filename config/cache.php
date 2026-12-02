@@ -108,4 +108,16 @@ return [
 
     'prefix' => env('CACHE_PREFIX', Str::slug(env('APP_NAME', 'laravel'), '_').'_cache_'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Serializable Classes
+    |--------------------------------------------------------------------------
+    |
+    | Laravel 13 refuses to unserialize arbitrary objects from the cache unless
+    | they are listed here. This application stores arrays and scalars only.
+    |
+    */
+
+    'serializable_classes' => false,
+
 ];
