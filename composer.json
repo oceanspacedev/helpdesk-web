@@ -29,7 +29,7 @@
         "opcodesio/log-viewer": "^3.21",
         "owenvoke/blade-fontawesome": "^3.3",
         "pusher/pusher-php-server": "^7.2",
-        "pxlrbt/filament-excel": "^3.6",
+        "pxlrbt/filament-excel": "^4.0",
         "spatie/laravel-permission": "^7.4",
         "stechstudio/filament-impersonate": "^5.6"
     },
@@ -89,6 +89,9 @@
         }
     },
     "config": {
+        "platform": {
+            "php": "8.3.0"
+        },
         "optimize-autoloader": true,
         "preferred-install": {
             "apriansyahrs/mekaya-theme": "source",
