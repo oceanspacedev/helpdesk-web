@@ -19,7 +19,8 @@ defineProps({
             color !== 'gray' ? ['fi-color', `fi-color-${color}`] : null,
             outlined ? 'fi-outlined' : null,
             disabled || processing ? 'fi-disabled' : null,
-            processing ? 'fi-processing' : null,
+            // Filament 5 menyembunyikan .fi-loading-indicator di tombol tanpa .fi-loading.
+            processing ? ['fi-processing', 'fi-loading'] : null,
             block ? 'w-full' : null,
         ]"
     >
