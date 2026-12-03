@@ -24,7 +24,7 @@ use Filament\Support\Enums\Width;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
@@ -73,7 +73,7 @@ class AdminPanelProvider extends PanelProvider
                 AddQueuedCookiesToResponse::class,
                 StartSession::class,
                 ShareErrorsFromSession::class,
-                VerifyCsrfToken::class,
+                PreventRequestForgery::class,
                 SubstituteBindings::class,
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
@@ -132,9 +132,11 @@ class AdminPanelProvider extends PanelProvider
                         '2xl' => null,
                     ]),
             ])
-            // Mekaya mengaktifkan dua route ini secara implisit. Helpdesk memakai
-            // login OTP WhatsApp dan email (kode atau magic link), bukan reset password.
+            // Mekaya mengaktifkan route auth ini secara implisit. Helpdesk memakai
+            // login OTP WhatsApp dan email (kode atau magic link), bukan daftar akun
+            // atau reset password.
             ->passwordReset(null, null)
+            ->registration(null)
             ->profile(null)
             // Mekaya juga memasang halaman login-nya sendiri, jadi halaman ini harus didaftarkan setelah plugin.
             ->login(Login::class)

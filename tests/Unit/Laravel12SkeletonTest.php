@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 class Laravel12SkeletonTest extends TestCase
 {
-    public function test_project_uses_laravel_12_entrypoints_and_env_names(): void
+    public function test_project_uses_laravel_13_entrypoints_and_env_names(): void
     {
         $root = dirname(__DIR__, 2);
 
@@ -15,7 +15,7 @@ class Laravel12SkeletonTest extends TestCase
         $phpunit = (string) file_get_contents($root.'/phpunit.xml');
         $composer = json_decode((string) file_get_contents($root.'/composer.json'), true);
 
-        $this->assertTrue(str_starts_with((string) ($composer['require']['laravel/framework'] ?? ''), '^12.'));
+        $this->assertTrue(str_starts_with((string) ($composer['require']['laravel/framework'] ?? ''), '^13.'));
         $this->assertStringContainsString('handleCommand', $artisan);
         $this->assertStringNotContainsString('Contracts\\Console\\Kernel', $artisan);
         $this->assertStringContainsString('handleRequest', $index);
@@ -27,7 +27,7 @@ class Laravel12SkeletonTest extends TestCase
         $this->assertFileDoesNotExist($root.'/app/Providers/EventServiceProvider.php');
         $this->assertFileDoesNotExist($root.'/app/Providers/BroadcastServiceProvider.php');
         $this->assertFileDoesNotExist($root.'/app/Providers/AuthServiceProvider.php');
-        $this->assertTrue(str_starts_with((string) ($composer['require']['filament/filament'] ?? ''), '^4.'));
+        $this->assertTrue(str_starts_with((string) ($composer['require']['filament/filament'] ?? ''), '^5.'));
         $this->assertFileDoesNotExist($root.'/tests/CreatesApplication.php');
         $this->assertFileDoesNotExist($root.'/app/Http/Middleware/EncryptCookies.php');
         $this->assertFileDoesNotExist($root.'/app/Http/Middleware/VerifyCsrfToken.php');

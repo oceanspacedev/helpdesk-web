@@ -119,6 +119,16 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
      */
     public const EMAIL_VERIFIED_VIA_TALENTA = 'talenta';
 
+    /**
+     * Laravel 13 skips remember-me recall when the password column is null.
+     * OTP accounts have no password; an empty string keeps the cookie HMAC stable
+     * so "Ingat saya" still signs them back in after the session cookie is gone.
+     */
+    public function getAuthPassword(): string
+    {
+        return $this->password ?? '';
+    }
+
     public function canUseVerifiedEmail(): bool
     {
         return filled($this->email)
