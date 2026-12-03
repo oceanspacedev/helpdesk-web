@@ -8,6 +8,15 @@ use Jeffgreco13\FilamentBreezy\Livewire\UpdatePassword as BaseUpdatePassword;
 
 class UpdatePassword extends BaseUpdatePassword
 {
+    /**
+     * Breezy registers its own component as `update_password`. Livewire 4 rehydrates
+     * by that name, so this subclass needs a distinct name.
+     */
+    public function getName()
+    {
+        return 'app.filament.livewire.update-password';
+    }
+
     public static function canView(): bool
     {
         $user = Filament::getCurrentOrDefaultPanel()->auth()->user();

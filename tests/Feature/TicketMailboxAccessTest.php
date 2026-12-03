@@ -678,6 +678,61 @@ class TicketMailboxAccessTest extends TestCase
         );
     }
 
+    public function test_ticket_export_downloads_a_valid_xlsx_for_several_tickets(): void
+    {
+        Schema::table('tickets', function (Blueprint $table): void {
+            $table->timestamp('sla_due_at')->nullable();
+            $table->boolean('is_sla_met')->nullable();
+        });
+
+        $unit = Unit::create(['name' => 'IT']);
+        $admin = $this->user('Super Admin', 'Export Several Admin');
+        $reporter = $this->unitUser('User', $unit, 'Export Several Reporter');
+        $category = ProblemCategory::create([
+            'unit_id' => $unit->id,
+            'name' => 'Jaringan',
+        ]);
+
+        $titles = [];
+        foreach (range(1, 4) as $index) {
+            $titles[] = "Export row {$index}";
+            $ticket = $this->ticket($reporter, $unit, "Export row {$index}", category: $category);
+            DB::table('tickets')->where('id', $ticket->id)->update([
+                'sla_due_at' => '2026-03-15 08:30:00',
+                'is_sla_met' => $index % 2 === 0,
+            ]);
+        }
+
+        $month = (int) now()->format('n');
+        $year = (int) now()->format('Y');
+        $filename = 'export_ticket_'.$year.'_'.str_pad((string) $month, 2, '0', STR_PAD_LEFT).'.xlsx';
+
+        $this->actingAs($admin);
+
+        $export = Livewire::test(ListTickets::class)
+            ->callAction('export', [
+                'month' => $month,
+                'year' => $year,
+            ])
+            ->assertHasNoActionErrors()
+            ->assertFileDownloaded($filename);
+
+        $values = $this->downloadedSpreadsheetValues($export);
+
+        foreach ($titles as $title) {
+            $this->assertContains($title, $values);
+        }
+
+        $this->assertTrue(
+            collect($values)->contains(fn ($value): bool => is_string($value) && str_contains($value, '15') && str_contains($value, '2026') && str_contains($value, '08:30')),
+            'The SLA due date must be formatted in the workbook.',
+        );
+
+        $content = base64_decode((string) data_get($export->effects, 'download.content'), true);
+        $this->assertIsString($content);
+        $this->assertStringStartsWith('PK', $content);
+    }
+
     public function test_destination_processor_can_claim_ticket_from_view_action(): void
     {
         $origin = Unit::create(['name' => 'Finance']);
