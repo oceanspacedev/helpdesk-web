@@ -81,6 +81,32 @@
     --info-950: oklch(0.282 0.091 267.935);
 }
 
+/* Token permukaan Mekaya. Sejak Mekaya ikut Filament 5, section.css-nya
+   memakai variabel ini (didefinisikan di base.css tema, yang tidak diimpor
+   di halaman publik). Tanpanya kartu section kehilangan latar, border, dan
+   radius. Nilai disalin dari vendor/kungfufafa/mekaya-theme/resources/css/base.css. */
+:root {
+    --mky-radius-frame: 0.75rem;
+    --mky-radius-surface: 0.5rem;
+    --mky-surface: color-mix(in oklab, white 96%, var(--gray-100));
+    --mky-surface-muted: var(--gray-50);
+    --mky-surface-subtle: var(--gray-100);
+    --mky-border: color-mix(in oklab, var(--gray-950) 11%, transparent);
+    --mky-shadow-surface:
+        0 1px 2px -1px color-mix(in oklab, var(--gray-950) 14%, transparent),
+        0 12px 28px -22px color-mix(in oklab, var(--gray-950) 34%, transparent);
+}
+
+:root.dark {
+    --mky-surface: color-mix(in oklab, var(--gray-900) 94%, var(--gray-800));
+    --mky-surface-muted: var(--gray-950);
+    --mky-surface-subtle: color-mix(in oklab, var(--gray-900) 86%, var(--gray-800));
+    --mky-border: color-mix(in oklab, white 11%, transparent);
+    --mky-shadow-surface:
+        0 1px 2px -1px color-mix(in oklab, black 38%, transparent),
+        0 14px 32px -22px color-mix(in oklab, black 70%, transparent);
+}
+
 @theme {
     --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
     --font-heading: Figtree, ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
