@@ -29,8 +29,6 @@ class HelpdeskMcpHttpFlowTest extends TestCase
     use CreatesHelpdeskIntegrationSchema;
     use SeedsHelpdeskMasterData;
 
-    private ?string $mcpSessionId = null;
-
     private int $rpcId = 0;
 
     private RecordingWhatsAppGateway $whatsAppGateway;
@@ -51,14 +49,15 @@ class HelpdeskMcpHttpFlowTest extends TestCase
 
     public function test_initialize_advertises_vendor_neutral_stateful_contract(): void
     {
-        $this->assertNotEmpty($this->mcpSessionId);
-
         $init = $this->rpc('initialize', [
             'protocolVersion' => '2025-03-26',
             'capabilities' => new \stdClass,
             'clientInfo' => ['name' => 'mcp-client', 'version' => '1'],
         ]);
-        $init->assertOk();
+        // The transport keeps no session, so intake state is never tied to the connection.
+        $init->assertOk()
+            ->assertJsonPath('result.protocolVersion', '2025-03-26')
+            ->assertHeaderMissing('MCP-Session-Id');
         $instructions = (string) $init->json('result.instructions');
         $this->assertStringContainsString('intake_id', $instructions);
         $this->assertStringContainsString('helpdesk_intake', $instructions);
@@ -576,17 +575,15 @@ class HelpdeskMcpHttpFlowTest extends TestCase
         $this->assertNotSame($first['intake_id'], $second['intake_id']);
     }
 
-    public function test_direct_client_transport_sessions_separate_chats_without_conversation_id(): void
+    public function test_direct_client_reconnect_without_conversation_id_starts_a_separate_intake(): void
     {
-        $firstSession = $this->mcpSessionId;
         $first = $this->intake([
             'channel' => 'mcp',
             'message' => 'lapor',
         ]);
 
-        $this->mcpSessionId = null;
+        // A second chat connects again. The transport has no session ID that could tell the chats apart.
         $this->initializeMcp();
-        $this->assertNotSame($firstSession, $this->mcpSessionId);
         $second = $this->intake([
             'channel' => 'mcp',
             'message' => 'lapor',
@@ -1447,7 +1444,7 @@ class HelpdeskMcpHttpFlowTest extends TestCase
             'name' => 'create_ticket',
             'arguments' => ['message' => 'lapor'],
         ]);
-        $unknown->assertOk();
+        $unknown->assertBadRequest();
         $this->assertSame(-32602, $unknown->json('error.code'));
         $this->assertSame(0, Ticket::count());
     }
@@ -1574,8 +1571,8 @@ class HelpdeskMcpHttpFlowTest extends TestCase
         $this->assertStringNotContainsString('Ayu Slack Talenta', $started['user_reply']);
         $this->assertCount(1, $this->whatsAppGateway->messages);
 
-        // Prove application state does not depend on the transport session.
-        $this->mcpSessionId = null;
+        // Prove application state does not depend on the transport connection.
+        $this->initializeMcp();
         $verified = $this->intake([
             'channel' => 'slack',
             'external_conversation_id' => 'slack-thread-991',
@@ -1812,6 +1809,48 @@ class HelpdeskMcpHttpFlowTest extends TestCase
             ->assertJsonPath('error.code', -32001);
     }
 
+    public function test_current_protocol_client_discovers_server_and_runs_intake(): void
+    {
+        $meta = [
+            'io.modelcontextprotocol/protocolVersion' => '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities' => new \stdClass,
+        ];
+
+        $discover = $this->rpc('server/discover', ['_meta' => $meta], [
+            'MCP-Protocol-Version' => '2026-07-28',
+            'Mcp-Method' => 'server/discover',
+        ]);
+        $discover->assertOk();
+        $this->assertContains('2026-07-28', $discover->json('result.supportedVersions'));
+        $this->assertSame('helpdesk', $discover->json('result._meta')['io.modelcontextprotocol/serverInfo']['name'] ?? null);
+        $this->assertStringContainsString('helpdesk_intake', (string) $discover->json('result.instructions'));
+
+        $call = [
+            'name' => 'helpdesk_intake',
+            'arguments' => ['channel' => 'mcp', 'message' => 'lapor'],
+            '_meta' => $meta,
+        ];
+        $started = $this->rpc('tools/call', $call, [
+            'MCP-Protocol-Version' => '2026-07-28',
+            'Mcp-Method' => 'tools/call',
+            'Mcp-Name' => 'helpdesk_intake',
+        ]);
+        $started->assertOk()->assertJsonPath('result.resultType', 'complete');
+        $this->assertSame('phone', $started->json('result.structuredContent.step'));
+        $this->assertSame(
+            $started->json('result.structuredContent.user_reply'),
+            $started->json('result.content.0.text'),
+        );
+
+        // On this protocol the headers must mirror the body; a call without Mcp-Name never reaches the tool.
+        $this->rpc('tools/call', $call, [
+            'MCP-Protocol-Version' => '2026-07-28',
+            'Mcp-Method' => 'tools/call',
+        ])
+            ->assertBadRequest()
+            ->assertJsonPath('error.code', -32020);
+    }
+
     /**
      * @param  array<string, mixed>  $arguments
      * @return array{ok: bool, status: string, user_reply: string, data: array<string, mixed>}
@@ -1836,31 +1875,21 @@ class HelpdeskMcpHttpFlowTest extends TestCase
 
     /**
      * @param  array<string, mixed>  $params
+     * @param  array<string, string>  $headers
      */
-    private function rpc(string $method, array $params = []): TestResponse
+    private function rpc(string $method, array $params = [], array $headers = []): TestResponse
     {
         $this->rpcId++;
 
-        $headers = [
-            'Authorization' => 'Bearer '.(string) config('services.helpdesk_mcp.token'),
-        ];
-        if ($this->mcpSessionId) {
-            $headers['MCP-Session-Id'] = $this->mcpSessionId;
-        }
-
-        $response = $this->postJson('/mcp/helpdesk', [
+        return $this->postJson('/mcp/helpdesk', [
             'jsonrpc' => '2.0',
             'id' => $this->rpcId,
             'method' => $method,
             'params' => $params === [] ? new \stdClass : $params,
-        ], $headers);
-
-        $sessionId = $response->headers->get('MCP-Session-Id');
-        if (is_string($sessionId) && $sessionId !== '') {
-            $this->mcpSessionId = $sessionId;
-        }
-
-        return $response;
+        ], [
+            'Authorization' => 'Bearer '.(string) config('services.helpdesk_mcp.token'),
+            ...$headers,
+        ]);
     }
 
     private function initializeMcp(): void
