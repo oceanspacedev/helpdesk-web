@@ -15,6 +15,7 @@ use App\Policies\RolePolicy;
 use App\Services\Integrations\HelpdeskMcpConfiguration;
 use App\Services\Integrations\IntegrationConnector;
 use App\Services\Integrations\PublicReporterIdentityService;
+use App\Support\AuditedImpersonateManager;
 use App\Support\ObservabilityAccess;
 use BezhanSalleh\FilamentExceptions\Models\Exception;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -31,6 +32,7 @@ use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use STS\FilamentImpersonate\Events\EnterImpersonation;
 use STS\FilamentImpersonate\Events\LeaveImpersonation;
+use STS\FilamentImpersonate\ImpersonateManager;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -39,6 +41,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(HelpdeskMcpConfiguration::class);
         // Satu daftar kategori per request untuk wizard "Hubungkan sistem".
         $this->app->scoped(IntegrationConnector::class);
+        // Logs the end of an impersonation that the package ends silently (logout, new login).
+        $this->app->scoped(ImpersonateManager::class, AuditedImpersonateManager::class);
     }
 
     protected function registerAuthorization(): void
@@ -69,8 +73,9 @@ class AppServiceProvider extends ServiceProvider
     }
 
     /**
-     * Helpdesk belum memakai activity log, jadi masuk dan keluar "Masuk sebagai
-     * user" dicatat ke log aplikasi agar bisa diaudit.
+     * Helpdesk belum memakai activity log, jadi masuk dan keluar "Masuk sebagai"
+     * dicatat ke log aplikasi agar bisa diaudit. Akhir sesi tanpa event Leave
+     * (logout, login baru) dicatat AuditedImpersonateManager.
      */
     protected function logImpersonation(): void
     {

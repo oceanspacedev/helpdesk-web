@@ -328,9 +328,16 @@ class UserResource extends Resource
             ->actions([
                 // Siapa yang boleh dan siapa yang bisa dimasuki diatur
                 // User::canImpersonate() dan canBeImpersonated(), sama dengan
-                // aksi di halaman View.
+                // aksi di halaman Edit.
                 Impersonate::make()
-                    ->redirectTo(route('filament.admin.pages.dashboard')),
+                    ->requiresConfirmation()
+                    ->modalHeading(fn (User $record): string => __('filament-impersonate::action.modal_heading', ['name' => filament()->getUserName($record)]))
+                    ->modalDescription(__('filament-impersonate::action.modal_description'))
+                    ->modalSubmitActionLabel(__('filament-impersonate::action.modal_submit'))
+                    ->redirectTo(fn (): string => filament()->getUrl())
+                    ->backTo(fn (): string => static::getUrl('index'))
+                    // Panel memakai SPA; pindah akun butuh muat ulang halaman penuh.
+                    ->withoutSpa(),
                 Actions\ViewAction::make(),
                 Actions\EditAction::make(),
             ])
@@ -368,7 +375,9 @@ class UserResource extends Resource
     {
         return parent::getEloquentQuery()
             ->byRole()
-            ->with(['roles', 'units', 'unit', 'businessEntity'])
+            // roles.permissions dan permissions dipakai User::canBeImpersonated()
+            // di setiap baris tabel.
+            ->with(['roles.permissions', 'permissions', 'units', 'unit', 'businessEntity'])
             ->withoutGlobalScopes([
                 SoftDeletingScope::class,
             ]);

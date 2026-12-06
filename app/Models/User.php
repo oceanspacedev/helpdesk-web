@@ -364,24 +364,77 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
     }
 
     /**
-     * "Masuk sebagai user" (filament-impersonate) hanya untuk Super Admin.
-     * Tanpa method ini paket mengizinkan siapa pun yang bisa membuka halaman user.
+     * "Masuk sebagai" (filament-impersonate) untuk pemegang permission
+     * Impersonate:User; Super Admin lolos lewat Gate::before. Tanpa method ini
+     * paket mengizinkan siapa pun yang bisa membuka halaman user.
      */
     public function canImpersonate(): bool
     {
-        return $this->isSuperAdmin();
+        return $this->can('impersonate', self::class);
     }
 
     /**
-     * Super Admin tidak bisa dimasuki karena siapa pun yang masuk sebagai Super
-     * Admin memegang semua hak lewat Gate::before. User nonaktif atau terhapus
-     * juga tidak, karena tidak bisa membuka panel.
+     * Akun ini bisa dimasuki pelaku yang sedang login bila:
+     * 1. bukan Super Admin (siapa pun yang masuk sebagai Super Admin memegang
+     *    semua hak lewat Gate::before);
+     * 2. aktif dan tidak terhapus, jadi bisa membuka panel;
+     * 3. jangkauan datanya berada di dalam jangkauan pelaku;
+     * 4. semua permission-nya juga dimiliki pelaku.
+     *
+     * Dihitung sekali per request untuk tiap pasangan pelaku dan akun, karena
+     * tabel Users memanggilnya untuk setiap baris.
      */
     public function canBeImpersonated(): bool
     {
-        return ! $this->isSuperAdmin()
+        $impersonator = Filament::auth()->user();
+
+        return once(fn (): bool => $impersonator instanceof self
+            && ! $this->isSuperAdmin()
             && ! $this->trashed()
-            && $this->canAccessPanel(Filament::getCurrentOrDefaultPanel());
+            && $this->canAccessPanel(Filament::getCurrentOrDefaultPanel())
+            && $this->hasReachWithin($impersonator)
+            && $this->hasNoPermissionBeyond($impersonator));
+    }
+
+    /**
+     * Pelaku dengan akses tiket global menjangkau semua akun. Pelaku lain hanya
+     * menjangkau akun tanpa akses global yang semua divisinya juga ia tangani,
+     * dan Admin Unit hanya bisa dimasuki sesama Admin Unit.
+     */
+    private function hasReachWithin(self $impersonator): bool
+    {
+        if ($impersonator->hasGlobalTicketAccess()) {
+            return true;
+        }
+
+        if ($this->hasGlobalTicketAccess()) {
+            return false;
+        }
+
+        if ($this->hasRole('Admin Unit') && ! $impersonator->hasRole('Admin Unit')) {
+            return false;
+        }
+
+        $unitIds = $this->assignedUnitIds();
+
+        return $unitIds !== []
+            && array_diff($unitIds, $impersonator->assignedUnitIds()) === [];
+    }
+
+    /**
+     * Permission lewat role maupun langsung. Super Admin dilewati karena lolos
+     * semua pemeriksaan lewat Gate::before.
+     */
+    private function hasNoPermissionBeyond(self $impersonator): bool
+    {
+        if ($impersonator->isSuperAdmin()) {
+            return true;
+        }
+
+        return $this->getAllPermissions()
+            ->pluck('name')
+            ->diff($impersonator->getAllPermissions()->pluck('name'))
+            ->isEmpty();
     }
 
     /**

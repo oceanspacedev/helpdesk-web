@@ -76,6 +76,15 @@ class UserPolicy
     }
 
     /**
+     * "Masuk sebagai" (filament-impersonate). Siapa yang bisa dimasuki diatur
+     * User::canBeImpersonated().
+     */
+    public function impersonate(AuthUser $authUser): bool
+    {
+        return $authUser->can('Impersonate:User');
+    }
+
+    /**
      * Akun Super Admin hanya bisa diubah, dihapus, atau dipulihkan oleh Super
      * Admin (lolos lewat Gate::before). Tanpa aturan ini pemegang Update:User
      * bisa mengganti password, email, atau nomor HP Super Admin lalu masuk

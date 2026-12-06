@@ -67,6 +67,7 @@ return [
             'forceDeleteAny',
             'restoreAny',
             'reorder',
+            'impersonate',
         ],
     ],
 
@@ -84,6 +85,11 @@ return [
                 'create',
                 'update',
                 'delete',
+            ],
+            // "Masuk sebagai" (filament-impersonate): menghasilkan Impersonate:User,
+            // diperiksa UserPolicy::impersonate().
+            App\Filament\Resources\UserResource::class => [
+                'impersonate',
             ],
         ],
         // "Pengajuan Saya" hanya baca dan terbuka untuk semua pengguna panel

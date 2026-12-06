@@ -109,6 +109,8 @@ Hanya user aktif yang dapat masuk panel. `User::canAccessPanel()` cukup memeriks
 
 Horizon dan Log Viewer hanya untuk akun dengan jangkauan data penuh yang memegang permission `View:Horizon` / `View:LogViewer`; unduh dan hapus log butuh `Download:LogViewer` / `Delete:LogViewer`. Jangkauan data penuh di helpdesk berarti akses tiket global (`hasGlobalTicketAccess()`); secara default hanya `Super Admin` yang memegang keempat permission itu, `Master Admin` tidak. Tautannya ada di kaki sidebar panel, bukan di grup navigasi. `Super Admin` tetap lolos gate Log Viewer lewat `Gate::before`, jadi mencabut permission dari role itu hanya menutup Horizon dan tautannya.
 
+Aksi **Masuk sebagai** di tabel Users dan di halaman Edit user hanya untuk akun yang memegang permission `Impersonate:User`; secara default hanya `Super Admin`. Akun yang bisa dimasuki harus memenuhi semua syarat berikut: (1) bukan `Super Admin`; (2) aktif, jadi bisa membuka panel; (3) jangkauan datanya berada di dalam jangkauan pelaku: pelaku tanpa akses tiket global hanya bisa memasuki akun tanpa akses global yang semua divisinya juga ia tangani, dan akun `Admin Unit` hanya bisa dimasuki sesama `Admin Unit`; (4) semua permission akun itu, lewat role maupun langsung, juga dimiliki pelaku (`Super Admin` memegang semua hak, jadi syarat ini tidak diperiksa baginya). Setiap mulai dan akhir sesi dicatat di log aplikasi beserta ID pelaku, ID akun yang dimasuki, dan alamat IP. Semua tindakan selama sesi itu tercatat atas nama akun yang dimasuki.
+
 ### Akun uji development
 
 Kredensial berikut hanya dibuat oleh `php artisan db:seed` / `migrate --seed`. Jangan membuat atau mempertahankan kata sandi tetap ini pada lingkungan production.
