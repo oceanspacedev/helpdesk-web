@@ -4,14 +4,22 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
+use App\Models\User;
+use Illuminate\Auth\Access\HandlesAuthorization;
 use Illuminate\Foundation\Auth\User as AuthUser;
 use Spatie\Permission\Models\Role;
-use Illuminate\Auth\Access\HandlesAuthorization;
 
+/**
+ * Melihat role diatur permission. Membuat, mengubah, dan menghapus role hanya
+ * untuk Super Admin: siapa pun yang bisa mengubah role bisa mencentang
+ * permission apa saja, termasuk untuk role-nya sendiri. Jalankan
+ * `shield:generate` dengan `--ignore-existing-policies` agar file ini tidak
+ * tertimpa.
+ */
 class RolePolicy
 {
     use HandlesAuthorization;
-    
+
     public function viewAny(AuthUser $authUser): bool
     {
         return $authUser->can('ViewAny:Role');
@@ -24,52 +32,26 @@ class RolePolicy
 
     public function create(AuthUser $authUser): bool
     {
-        return $authUser->can('Create:Role');
+        return $this->isSuperAdmin($authUser);
     }
 
     public function update(AuthUser $authUser, Role $role): bool
     {
-        return $authUser->can('Update:Role');
+        return $this->isSuperAdmin($authUser);
     }
 
     public function delete(AuthUser $authUser, Role $role): bool
     {
-        return $authUser->can('Delete:Role');
+        return $this->isSuperAdmin($authUser);
     }
 
     public function deleteAny(AuthUser $authUser): bool
     {
-        return $authUser->can('DeleteAny:Role');
+        return $this->isSuperAdmin($authUser);
     }
 
-    public function restore(AuthUser $authUser, Role $role): bool
+    private function isSuperAdmin(AuthUser $authUser): bool
     {
-        return $authUser->can('Restore:Role');
+        return $authUser instanceof User && $authUser->isSuperAdmin();
     }
-
-    public function forceDelete(AuthUser $authUser, Role $role): bool
-    {
-        return $authUser->can('ForceDelete:Role');
-    }
-
-    public function forceDeleteAny(AuthUser $authUser): bool
-    {
-        return $authUser->can('ForceDeleteAny:Role');
-    }
-
-    public function restoreAny(AuthUser $authUser): bool
-    {
-        return $authUser->can('RestoreAny:Role');
-    }
-
-    public function replicate(AuthUser $authUser, Role $role): bool
-    {
-        return $authUser->can('Replicate:Role');
-    }
-
-    public function reorder(AuthUser $authUser): bool
-    {
-        return $authUser->can('Reorder:Role');
-    }
-
 }

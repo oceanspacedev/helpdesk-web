@@ -439,8 +439,27 @@ class CommentShieldPolicyTest extends TestCase
             'name' => 'No Role User',
             'email' => 'norole@example.com',
         ]);
+        // Akun baru otomatis mendapat role 'User'; dilepas untuk menguji akun tanpa hak.
+        $userWithoutRole->syncRoles([]);
 
         $this->assertFalse($userWithoutRole->can('create', Comment::class));
+    }
+
+    public function test_bulk_replicate_and_reorder_are_closed_even_with_the_old_permission_rows(): void
+    {
+        $masterAdmin = User::create(['name' => 'Master', 'email' => 'master-bulk@example.com']);
+        $masterAdmin->assignRole('Master Admin');
+        // Baris lama yang mungkin masih ada di database; sudah tidak diperiksa.
+        foreach (['DeleteAny', 'ForceDeleteAny', 'RestoreAny', 'Replicate', 'Reorder'] as $prefix) {
+            Role::findByName('Master Admin', 'web')->givePermissionTo(Permission::create(['name' => $prefix.':Comment', 'guard_name' => 'web']));
+        }
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        foreach (['deleteAny', 'forceDeleteAny', 'restoreAny', 'reorder'] as $ability) {
+            $this->assertFalse($masterAdmin->can($ability, Comment::class), $ability);
+        }
+        $this->assertFalse($masterAdmin->can('replicate', new Comment));
+        $this->assertTrue($masterAdmin->can('create', Comment::class));
     }
 
     public function test_only_destination_admin_can_moderate_another_users_comment(): void

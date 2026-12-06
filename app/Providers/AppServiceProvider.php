@@ -8,9 +8,7 @@ use App\Filament\Livewire\PersonalInfo;
 use App\Filament\Livewire\UpdatePassword;
 use App\Models\Ticket;
 use App\Models\User;
-use App\Policies\ActivityPolicy;
 use App\Policies\ExceptionPolicy;
-use App\Policies\PermissionPolicy;
 use App\Policies\RolePolicy;
 use App\Services\Integrations\HelpdeskMcpConfiguration;
 use App\Services\Integrations\IntegrationConnector;
@@ -18,7 +16,10 @@ use App\Services\Integrations\PublicReporterIdentityService;
 use App\Support\AuditedImpersonateManager;
 use App\Support\ObservabilityAccess;
 use BezhanSalleh\FilamentExceptions\Models\Exception;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\DeleteBulkAction;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
@@ -26,9 +27,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
-use Spatie\Activitylog\Models\Activity;
-use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use STS\FilamentImpersonate\Events\EnterImpersonation;
 use STS\FilamentImpersonate\Events\LeaveImpersonation;
@@ -48,8 +48,6 @@ class AppServiceProvider extends ServiceProvider
     protected function registerAuthorization(): void
     {
         Gate::policy(Role::class, RolePolicy::class);
-        Gate::policy(Permission::class, PermissionPolicy::class);
-        Gate::policy(Activity::class, ActivityPolicy::class);
         Gate::policy(Exception::class, ExceptionPolicy::class);
 
         Gate::before(function (User $user, string $ability, array $arguments = []): ?bool {
@@ -69,6 +67,45 @@ class AppServiceProvider extends ServiceProvider
             }
 
             return true;
+        });
+    }
+
+    /**
+     * Aplikasi memeriksa role ini lewat namanya, jadi tidak boleh dihapus atau
+     * diganti namanya dari halaman Roles. Gate::before meloloskan Super Admin
+     * dari RolePolicy, karena itu dijaga di event model.
+     */
+    protected function protectSystemRoles(): void
+    {
+        Role::deleting(fn (Role $role): bool => ! in_array($role->name, User::systemRoleNames(), true));
+
+        Role::updating(function (Role $role): void {
+            if ($role->isDirty('name') && in_array((string) $role->getOriginal('name'), User::systemRoleNames(), true)) {
+                throw ValidationException::withMessages([
+                    'data.name' => 'Nama role sistem tidak boleh diubah karena dipakai langsung oleh aplikasi.',
+                ]);
+            }
+        });
+    }
+
+    /**
+     * Role sistem membatalkan penghapusannya sendiri. Tampilkan alasannya,
+     * bukan diam tanpa terjadi apa-apa.
+     */
+    protected function explainBlockedDeletions(): void
+    {
+        DeleteAction::configureUsing(function (DeleteAction $action): void {
+            $action
+                ->failureNotificationTitle('Data tidak dapat dihapus')
+                ->failureNotificationBody(fn (Model $record): ?string => $record instanceof Role && in_array($record->name, User::systemRoleNames(), true)
+                    ? 'Role sistem dipakai langsung oleh aplikasi dan tidak boleh dihapus.'
+                    : null);
+        });
+
+        DeleteBulkAction::configureUsing(function (DeleteBulkAction $action): void {
+            $action->missingBulkProcessingFailureNotificationMessage(
+                fn (int $failureCount): string => "{$failureCount} data tidak dihapus karena masih dipakai oleh data lain atau dilindungi sistem.",
+            );
         });
     }
 
@@ -104,6 +141,8 @@ class AppServiceProvider extends ServiceProvider
         Livewire::component('app.filament.livewire.update-password', UpdatePassword::class);
         ObservabilityAccess::register();
         $this->registerAuthorization();
+        $this->protectSystemRoles();
+        $this->explainBlockedDeletions();
         $this->logImpersonation();
 
         View::prependNamespace('filament-panels', resource_path('views/vendor/filament-panels'));

@@ -263,7 +263,7 @@ class TicketResource extends Resource
                         ->hidden(
                             fn () => ! auth()
                                 ->user()
-                                ->hasAnyRole(['Super Admin', 'Master Admin']),
+                                ->hasGlobalTicketAccess(),
                         ),
 
                     Forms\Components\Placeholder::make('owner')
@@ -605,7 +605,7 @@ class TicketResource extends Resource
                     ->hidden(
                         fn () => ! auth()
                             ->user()
-                            ->hasAnyRole(['Super Admin', 'Master Admin']),
+                            ->hasGlobalTicketAccess(),
                     ),
                 Tables\Filters\SelectFilter::make('ticket_statuses_id')
                     ->label(__('Status'))

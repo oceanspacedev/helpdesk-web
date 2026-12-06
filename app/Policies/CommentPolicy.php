@@ -65,9 +65,14 @@ class CommentPolicy
                 || $this->canModerateTicket($authUser, $comment));
     }
 
+    /**
+     * Komentar tidak punya aksi massal, duplikat, atau urut ulang, dan
+     * permission-nya tidak ditawarkan di halaman Roles. Super Admin tetap
+     * lolos lewat Gate::before.
+     */
     public function deleteAny(User $authUser): bool
     {
-        return $authUser->can('DeleteAny:Comment');
+        return false;
     }
 
     public function restore(User $authUser, Comment $comment): bool
@@ -82,22 +87,22 @@ class CommentPolicy
 
     public function forceDeleteAny(User $authUser): bool
     {
-        return $authUser->can('ForceDeleteAny:Comment');
+        return false;
     }
 
     public function restoreAny(User $authUser): bool
     {
-        return $authUser->can('RestoreAny:Comment');
+        return false;
     }
 
     public function replicate(User $authUser, Comment $comment): bool
     {
-        return $authUser->can('Replicate:Comment');
+        return false;
     }
 
     public function reorder(User $authUser): bool
     {
-        return $authUser->can('Reorder:Comment');
+        return false;
     }
 
     private function canModerateTicket(User $authUser, Comment $comment): bool

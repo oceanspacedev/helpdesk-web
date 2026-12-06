@@ -100,12 +100,16 @@ Hak akses panel ditentukan permission Filament Shield pada masing-masing role, l
 | Anggota divisi (role apa pun) | Menerima notifikasi dan memproses tiket yang masuk ke divisinya. |
 | `Admin Unit` | Seperti anggota divisi, plus kelola kategori, entitas bisnis, hapus tiket, dan tampilan SLA pada unitnya. |
 | `Staff Unit` | Sama dengan anggota divisi; dipertahankan untuk data lama. |
-| `User` | Permission pelapor (lihat/buat tiket dan komentar). Role di-seed, tetapi akun contoh `user@cs.com` **tidak** di-assign role ini. |
+| `User` | Permission pelapor (lihat/buat tiket dan komentar). Setiap akun baru mendapat role ini saat dibuat, dari jalur mana pun (form panel, impor Talenta, form publik, OTP, MCP, seeder). |
 | Pelapor form publik | Tidak memakai panel. Akun minimal berbasis nomor telepon; `tickets.owner_id` menghubungkan tiket ke pelapor. |
 
 Hanya user aktif yang dapat masuk panel. `User::canAccessPanel()` cukup memeriksa `is_active`, setara dnd-web dan gais-web: login lewat kata sandi, OTP WhatsApp, atau email semuanya membuka panel. Verifikasi email (`email_verified_at` + `email_verified_via`) hanya menentukan apakah user menerima notifikasi email.
 
 `Super Admin` dan `Master Admin` memiliki akses tiket global (`hasGlobalTicketAccess()`). Selain itu, **setiap anggota aktif sebuah divisi adalah penindak** tiket yang masuk ke divisi itu (`user_entities`): ikut di-blast saat tiket baru masuk dan boleh memproses selama belum ada PIC. Divisi asal (`users.unit_id`) selalu ikut menjadi keanggotaan.
+
+Role dan permission-nya hanya diatur `Super Admin`: membuat, mengubah, dan menghapus role tidak bisa diberikan lewat permission, karena siapa pun yang bisa mengubah role bisa mencentang permission apa saja untuk role-nya sendiri. `ViewAny:Role` dan `View:Role` hanya membuka daftar role. Lima role di atas dipakai langsung oleh aplikasi lewat namanya, jadi tidak bisa dihapus atau diganti namanya; permission-nya tetap bisa diubah.
+
+`Super Admin` lolos pemeriksaan permission lewat `Gate::before`, dan role-nya juga harus memegang semua baris permission supaya halaman Roles menampilkan keadaan sebenarnya. `php artisan permissions:sync-super-role` membuat permission yang dikenal aplikasi (katalog Shield) dan memasangnya ke `Super Admin` tanpa melepas apa pun, tanpa menyentuh role lain, dan tanpa membuat policy. Perintah ini aman diulang; jalankan setiap deploy setelah `migrate`. Jangan menjalankan `shield:generate` dengan opsi policy di server: `UserPolicy` dan `RolePolicy` diubah dengan tangan.
 
 Horizon dan Log Viewer hanya untuk akun dengan jangkauan data penuh yang memegang permission `View:Horizon` / `View:LogViewer`; unduh dan hapus log butuh `Download:LogViewer` / `Delete:LogViewer`. Jangkauan data penuh di helpdesk berarti akses tiket global (`hasGlobalTicketAccess()`); secara default hanya `Super Admin` yang memegang keempat permission itu, `Master Admin` tidak. Tautannya ada di kaki sidebar panel, bukan di grup navigasi. `Super Admin` tetap lolos gate Log Viewer lewat `Gate::before`, jadi mencabut permission dari role itu hanya menutup Horizon dan tautannya.
 
@@ -794,6 +798,7 @@ Temukan binary PHP dengan `command -v php`. Pantau dan rotasi log scheduler. Com
 |---|---|
 | `php artisan sla:check-warnings` | Cek dan kirim peringatan SLA sekarang |
 | `php artisan helpdesk:sync-employees` | Preview/simpan sinkron data karyawan Talenta |
+| `php artisan permissions:sync-super-role` | Buat permission yang dikenal aplikasi dan pasang semuanya ke `Super Admin` (jalankan setiap deploy) |
 | `php artisan schedule:work` | Menjalankan scheduler di proses foreground (local) |
 | `php artisan optimize:clear` | Menghapus cache config, route, event, dan view |
 
@@ -868,7 +873,7 @@ npm run build
 Daftar ini adalah batas perilaku aktual, bukan fitur yang dijanjikan:
 
 1. **Form publik tidak membuktikan kepemilikan nomor.** Siapa pun yang mengetahui atau mengetik nomor dapat diikat ke akun pelapor pada perangkat itu.
-2. **Akun seed `user@cs.com` tidak mendapat role `User`.** Role `User` ada di `RoleSeeder`; `UserSeeder` membuat user itu tanpa `syncRoles`.
+2. **Akun yang sudah ada tetap memegang role `User` di samping role lain.** Role `User` diberikan saat akun dibuat dan tidak dicabut ketika role lain ditambahkan, jadi permission pelapor ikut berlaku untuk akun itu.
 3. **Role `Master Admin` tidak memiliki akun seed.** Hanya Super Admin, Admin Unit, dan Staff Unit yang punya login contoh.
 4. **MCP bukan produk utama.** Dokumentasi operasional MCP tetap berbahasa Inggris di `docs/mcp/README.md` dan tidak diganti oleh README ini.
 5. **Tidak ada REST API domain.** Jangan mengasumsikan klien mobile/API terpisah; satu-satunya route `routes/api.php` adalah `GET /api/user`.

@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Spatie\Permission\Models\Role;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
@@ -99,8 +100,24 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
         'is_active',
     ];
 
+    public const MASTER_ADMIN_ROLE = 'Master Admin';
+
+    public const ADMIN_UNIT_ROLE = 'Admin Unit';
+
+    public const STAFF_UNIT_ROLE = 'Staff Unit';
+
+    /**
+     * Role pelapor. Setiap akun baru mendapatkannya lewat event created di
+     * bawah, dari jalur mana pun akun itu dibuat.
+     */
+    public const DEFAULT_ROLE = 'User';
+
     protected static function booted(): void
     {
+        static::created(function (User $user): void {
+            $user->assignDefaultRole();
+        });
+
         static::saving(function (User $user): void {
             $user->phone_normalized = PhoneNumber::canonical($user->phone);
 
@@ -229,9 +246,64 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
             ->all();
     }
 
+    public static function superAdminRoleName(): string
+    {
+        return (string) config('filament-shield.super_admin.name', 'Super Admin');
+    }
+
+    /**
+     * Role dengan akses ke tiket semua divisi.
+     *
+     * @return list<string>
+     */
+    public static function globalTicketAccessRoleNames(): array
+    {
+        return [self::superAdminRoleName(), self::MASTER_ADMIN_ROLE];
+    }
+
+    /**
+     * Role yang namanya dipakai langsung oleh aplikasi, jadi tidak boleh
+     * dihapus atau diganti namanya (lihat AppServiceProvider).
+     *
+     * @return list<string>
+     */
+    public static function systemRoleNames(): array
+    {
+        return [
+            self::superAdminRoleName(),
+            self::MASTER_ADMIN_ROLE,
+            self::ADMIN_UNIT_ROLE,
+            self::STAFF_UNIT_ROLE,
+            self::DEFAULT_ROLE,
+        ];
+    }
+
+    /**
+     * Pengganti fitur panel_user Shield, yang hanya berjalan di request web
+     * dan mencabut role saat akun dihapus. Akun yang sudah punya role lain
+     * tetap mendapat role ini, sama seperti sebelumnya.
+     */
+    public function assignDefaultRole(): void
+    {
+        $tables = config('permission.table_names');
+
+        if (! SchemaPresence::has($tables['roles']) || ! SchemaPresence::has($tables['model_has_roles'])) {
+            return;
+        }
+
+        $role = Role::query()
+            ->where('name', self::DEFAULT_ROLE)
+            ->where('guard_name', 'web')
+            ->first();
+
+        if ($role !== null) {
+            $this->assignRole($role);
+        }
+    }
+
     public function hasGlobalTicketAccess(): bool
     {
-        return $this->hasAnyRole(['Super Admin', 'Master Admin']);
+        return $this->hasAnyRole(self::globalTicketAccessRoleNames());
     }
 
     /**
@@ -312,7 +384,7 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
                 if ($includeGlobal) {
                     $query->orWhereHas(
                         'roles',
-                        fn (Builder $roles): Builder => $roles->whereIn('name', ['Super Admin', 'Master Admin']),
+                        fn (Builder $roles): Builder => $roles->whereIn('name', self::globalTicketAccessRoleNames()),
                     );
                 }
             });
@@ -360,7 +432,7 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
 
     public function isSuperAdmin(): bool
     {
-        return $this->hasRole(config('filament-shield.super_admin.name', 'Super Admin'));
+        return $this->hasRole(self::superAdminRoleName());
     }
 
     /**

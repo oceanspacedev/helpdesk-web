@@ -21,7 +21,7 @@ use Spatie\Permission\Models\Role;
  */
 class TalentaEmployeeSync
 {
-    public const DEFAULT_ROLE = 'User';
+    public const DEFAULT_ROLE = User::DEFAULT_ROLE;
 
     /** @var array<string, BusinessEntity> */
     private array $entities = [];

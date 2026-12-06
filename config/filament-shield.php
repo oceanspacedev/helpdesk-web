@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
-use Filament\Pages\Dashboard;
-use Filament\Widgets\AccountWidget;
+use App\Filament\Pages\Dashboard;
+use App\Filament\Widgets\AccountWidget;
 use Filament\Widgets\FilamentInfoWidget;
 
 return [
@@ -31,8 +31,10 @@ return [
         'intercept_gate' => 'before',
     ],
 
+    // Dimatikan: fitur ini hanya berjalan di request web dan mencabut role
+    // saat akun dihapus. Role 'User' diberikan App\Models\User saat akun dibuat.
     'panel_user' => [
-        'enabled' => true,
+        'enabled' => false,
         'name' => 'User',
     ],
 
@@ -40,6 +42,8 @@ return [
         'separator' => ':',
         'case' => 'pascal',
         'generate' => true,
+        // Key custom_permissions di bawah dipakai persis seperti tertulis.
+        'format_custom_permission_keys' => false,
     ],
 
     'policies' => [
@@ -99,11 +103,18 @@ return [
         ],
     ],
 
+    // Tidak ada halaman atau widget yang dijaga permission Shield (tab-nya pun
+    // mati di shield_resource.tabs), jadi semuanya dikecualikan supaya
+    // permission yang tidak pernah diperiksa tidak ikut dibuat. Halaman atau
+    // widget baru yang benar-benar memeriksa permission tidak didaftarkan di sini.
     'pages' => [
         'subject' => 'class',
         'prefix' => 'view',
         'exclude' => [
             Dashboard::class,
+            App\Filament\Pages\HelpdeskMcpSettings::class,
+            App\Filament\Pages\MyProfile::class,
+            Apriansyahrs\MekayaTheme\Auth\MekayaChangePassword::class,
         ],
     ],
 
@@ -113,6 +124,11 @@ return [
         'exclude' => [
             AccountWidget::class,
             FilamentInfoWidget::class,
+            App\Filament\Widgets\SlaPerformanceWidget::class,
+            App\Filament\Widgets\SlaPerformanceChart::class,
+            App\Filament\Widgets\SlaLevelChart::class,
+            App\Filament\Widgets\TicketStatusesChart::class,
+            Awcodes\Overlook\Widgets\OverlookWidget::class,
         ],
     ],
 

@@ -303,6 +303,8 @@ class TicketMailboxAccessTest extends TestCase
     {
         $unit = Unit::create(['name' => 'IT']);
         $staff = $this->unitUser('Staff Unit', $unit, 'Existing IT Staff');
+        // Tanpa role 'User' bawaan, yang juga membawa Create:Ticket.
+        $staff->syncRoles(['Staff Unit']);
         $staff->roles()->firstOrFail()->revokePermissionTo('Create:Ticket');
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
@@ -506,6 +508,8 @@ class TicketMailboxAccessTest extends TestCase
             'email' => 'no-ticket-permission@example.test',
             'is_active' => true,
         ]);
+        // Akun baru otomatis mendapat role 'User'; dilepas untuk menguji akun tanpa hak.
+        $userWithoutTicketPermission->syncRoles([]);
         $this->actingAs($userWithoutTicketPermission);
 
         $this->assertFalse(UserTicketsRelationManager::canViewForRecord($financeSender, ViewUser::class));
