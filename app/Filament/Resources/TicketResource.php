@@ -35,6 +35,24 @@ use Illuminate\Support\HtmlString;
 
 class TicketResource extends Resource
 {
+    public const ATTACHMENT_MIME_TYPES = [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'text/plain',
+        'text/csv',
+        'application/zip',
+        'application/x-zip-compressed',
+        'application/vnd.rar',
+        'application/x-rar-compressed',
+        'image/jpeg',
+        'image/png',
+    ];
+
     protected static ?string $model = Ticket::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-ticket';
@@ -187,23 +205,7 @@ class TicketResource extends Resource
                         ->disk('public')
                         ->directory('ticket-supporting/'.date('m-y'))
                         ->visibility('public')
-                        ->acceptedFileTypes([
-                            'application/pdf',
-                            'application/msword',
-                            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                            'application/vnd.ms-excel',
-                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                            'application/vnd.ms-powerpoint',
-                            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-                            'text/plain',
-                            'text/csv',
-                            'application/zip',
-                            'application/x-zip-compressed',
-                            'application/vnd.rar',
-                            'application/x-rar-compressed',
-                            'image/jpeg',
-                            'image/png',
-                        ])
+                        ->acceptedFileTypes(self::ATTACHMENT_MIME_TYPES)
                         ->maxFiles(5)
                         ->downloadable()
                         ->rules([

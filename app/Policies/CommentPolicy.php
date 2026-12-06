@@ -35,6 +35,12 @@ class CommentPolicy
         return $authUser->can('Create:Comment');
     }
 
+    public function downloadAttachment(User $authUser, Comment $comment): bool
+    {
+        return $this->view($authUser, $comment)
+            && $authUser->can('view', $comment->ticket);
+    }
+
     public function update(User $authUser, Comment $comment): bool
     {
         if ($comment->trashed() || ! $authUser->can('Update:Comment')) {

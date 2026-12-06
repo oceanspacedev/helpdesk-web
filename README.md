@@ -577,6 +577,61 @@ php artisan storage:link
 
 Seeder membuat data contoh lokal (role, unit, prioritas, status, tiket contoh, dan akun di tabel di atas). Seeder tidak untuk dijalankan berulang atau di production.
 
+### Header untuk lampiran publik
+
+Web server melayani `/storage/` lewat symlink `public/storage` ke `storage/app/public`. Pada Apache 2.4, aktifkan `mod_headers` dan izinkan direktif `Header` di `public/.htaccess` (`AllowOverride FileInfo` atau izin yang setara). Aturan ini menambahkan kebijakan `sandbox` di samping CSP yang sudah ada. [Konfigurasi Apache](public/.htaccess)
+
+Untuk Nginx, periksa konfigurasi efektif dengan `nginx -T`. Tempatkan kedua `map` berikut di konteks `http`.
+
+```nginx
+map $uri $helpdesk_storage_policy {
+    default     "";
+    ~^/storage/ sandbox;
+}
+map $helpdesk_storage_policy $helpdesk_storage_nosniff {
+    default "";
+    sandbox nosniff;
+}
+```
+
+Letakkan `set` di awal blok `server` helpdesk agar pemilihan header memakai path yang sudah dinormalisasi sebelum rewrite ke `index.php`. Pasang `add_header` bersama header lain yang berlaku pada host tersebut.
+
+```nginx
+set $helpdesk_response_policy $helpdesk_storage_policy;
+add_header Content-Security-Policy $helpdesk_response_policy always;
+add_header X-Content-Type-Options $helpdesk_storage_nosniff always;
+```
+
+Pertahankan header yang diwarisi dari blok induk. Pada konfigurasi dengan pewarisan bawaan, blok `location` yang memiliki `add_header` sendiri perlu memuat kedua header ini juga bila melayani lampiran atau respons error-nya. Bila `nosniff` sudah berlaku untuk semua respons, cukup gunakan deklarasi yang ada. Jalankan `nginx -t` sebelum reload. [Pewarisan header Nginx](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header)
+
+Setelah pemasangan, jalankan `curl -sSI` pada URL HTTPS lampiran yang sudah ada. Pastikan statusnya 200 dengan `X-Content-Type-Options: nosniff` dan `Content-Security-Policy: sandbox`. Ulangi untuk file yang tidak ada di `/storage/` (404), lalu periksa halaman login sebagai kontrol bahwa CSP `sandbox` hanya berlaku pada lampiran.
+
+### Audit lampiran komentar di produksi
+
+Jalankan dari direktori utama rilis helpdesk yang aktif. Perintah read-only ini mencetak path file biasa yang cocok di semua subdirektori, termasuk nama dengan ekstensi huruf besar atau campuran.
+
+```sh
+find -H storage/app/public/comment-attachments -type f \
+    \( -iname '*.html' -o -iname '*.htm' -o -iname '*.svg' \
+       -o -iname '*.xml' -o -iname '*.xhtml' \) -print
+```
+
+`-H` mengikuti symlink jika direktori awal menunjuk ke storage bersama. Symlink di dalam pohon lampiran dilewati. Keluaran kosong dengan status keluar `0` berarti pencarian selesai tanpa kecocokan. Jika direktori tidak ditemukan atau akses ditolak, hasil audit belum lengkap.
+
+### Pemindahan lampiran komentar ke disk privat
+
+Kolom **Lampiran** menyimpan berkas di `storage/app/private/comment-attachments/`. Aksi **Lampiran** memeriksa izin melihat tiket dan komentar setiap kali pengguna mengunduh. Saat mengedit komentar, pengguna tetap bisa mempertahankan, mengganti, atau melepas berkas. Unggahan baru melalui kolom Lampiran, termasuk untuk gambar.
+
+Saat merilis perubahan ini, jalankan audit direktori publik di atas sebelum pemindahan. Hentikan sementara penulisan komentar dari semua instance selama pergantian rilis. Dari rilis baru, jalankan perintah berikut sebagai pengguna layanan pada setiap volume storage yang berbeda.
+
+```bash
+php artisan helpdesk:privatize-comment-attachments
+```
+
+Perintah memindahkan seluruh direktori `comment-attachments` dari disk publik ke disk privat dengan satu operasi rename pada filesystem yang sama. Path di `comments.attachments` tetap berlaku. Perintah aman diulang setelah sumber dipindahkan. Jika direktori tujuan sudah ada sementara sumber masih ada, atau sumber memuat symlink, perintah berhenti agar operator bisa memeriksa kedua lokasi sebelum melanjutkan. Gambar dan tautan yang dahulu disisipkan langsung ke isi komentar dapat merujuk ke lokasi lain dan perlu diperiksa terpisah.
+
+Sebelum membuka kembali penulisan, unduh satu lampiran lama melalui aksi **Lampiran** sebagai pengguna yang boleh melihat tiket. Periksa pula bahwa URL publik lamanya sudah tidak menyajikan file, termasuk dari cache CDN bila digunakan.
+
 ## Konfigurasi environment
 
 Jangan commit `.env` atau credential apa pun ke Git. Daftar berikut mengikuti [`.env.example`](.env.example).

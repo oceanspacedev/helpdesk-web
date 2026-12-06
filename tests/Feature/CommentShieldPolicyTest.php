@@ -14,16 +14,19 @@ use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\RichEditor;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\TestWith;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tests\TestCase;
 
 class CommentShieldPolicyTest extends TestCase
@@ -63,45 +66,209 @@ class CommentShieldPolicyTest extends TestCase
         $this->assertTrue($userRole->hasPermissionTo('Update:Comment'));
     }
 
-    public function test_comment_attachment_downloads_from_public_disk_not_local(): void
+    public function test_migrated_attachment_downloads_only_through_the_action_from_private_storage(): void
     {
-        Storage::fake('public');
-        Storage::fake('local');
+        $ticket = $this->setUpCommentUpload();
+        $comment = $this->commentWithAttachment($ticket);
+        Storage::disk('public')->put($comment->attachments, 'lampiran lama');
 
+        $action = TestAction::make('attachment')->table($comment);
+        $manager = Livewire::test(CommentsRelationManager::class, [
+            'ownerRecord' => $ticket,
+            'pageClass' => ViewTicket::class,
+        ]);
+        $manager->callAction($action)
+            ->assertNoFileDownloaded()
+            ->assertNotified('Lampiran tidak ditemukan.');
+
+        $this->artisan('helpdesk:privatize-comment-attachments')->assertSuccessful();
+        $this->artisan('helpdesk:privatize-comment-attachments')->assertSuccessful();
+        Storage::disk('public')->assertMissing($comment->attachments);
+        $manager->callAction($action)
+            ->assertFileDownloaded('bukti.pdf', 'lampiran lama', 'application/octet-stream');
+    }
+
+    public function test_migration_preserves_both_directories_when_the_destination_exists(): void
+    {
         $path = 'comment-attachments/08-26/bukti.pdf';
-        Storage::disk('public')->put($path, 'public-bytes');
+        Storage::fake('public')->put($path, 'lama');
+        Storage::fake('private')->put($path, 'baru');
 
-        $user = User::create([
-            'name' => 'Pelapor Lampiran',
-            'email' => 'pelapor-lampiran@example.com',
+        $this->artisan('helpdesk:privatize-comment-attachments')->assertFailed();
+
+        $this->assertSame('lama', Storage::disk('public')->get($path));
+        $this->assertSame('baru', Storage::disk('private')->get($path));
+    }
+
+    public function test_migration_leaves_the_public_tree_in_place_if_it_contains_a_symlink(): void
+    {
+        $public = Storage::fake('public');
+        $private = Storage::fake('private');
+        $public->put('other/file.txt', 'berkas terpisah');
+        $public->makeDirectory('comment-attachments/08-26');
+        symlink($public->path('other'), $public->path('comment-attachments/08-26/link'));
+
+        $this->artisan('helpdesk:privatize-comment-attachments')->assertFailed();
+
+        $this->assertTrue(is_link($public->path('comment-attachments/08-26/link')));
+        $private->assertMissing('comment-attachments');
+    }
+
+    public function test_attachment_action_checks_ticket_access_even_for_the_comment_author(): void
+    {
+        $ticket = $this->setUpCommentUpload();
+        $comment = $this->commentWithAttachment($ticket);
+        Storage::disk('private')->put($comment->attachments, 'bukti');
+
+        $reporter = auth()->user();
+        $reporter->revokePermissionTo('View:Ticket');
+        $this->assertTrue($reporter->can('view', $comment));
+        $this->assertFalse($reporter->can('view', $ticket));
+        $this->assertAttachmentDownloadDenied($ticket, $comment);
+
+        $this->expectException(AuthorizationException::class);
+        $comment->downloadStoredAttachment();
+    }
+
+    public function test_guest_cannot_download_a_saved_attachment(): void
+    {
+        $comment = $this->commentWithAttachment($this->setUpCommentUpload());
+        Storage::disk('private')->put($comment->attachments, 'bukti');
+        auth()->logout();
+
+        $this->expectException(AuthorizationException::class);
+        $comment->downloadStoredAttachment();
+    }
+
+    public function test_ticket_owner_cannot_download_after_losing_comment_view_permission(): void
+    {
+        $ticket = $this->setUpCommentUpload();
+        $comment = $this->commentWithAttachment($ticket);
+        Storage::disk('private')->put($comment->attachments, 'bukti');
+
+        Role::findByName('User')->revokePermissionTo('View:Comment');
+        $owner = $ticket->owner()->firstOrFail();
+        $this->actingAs($owner);
+
+        $this->assertTrue($owner->can('view', $ticket));
+        $this->assertFalse($owner->can('view', $comment));
+        $this->assertAttachmentDownloadDenied($ticket, $comment);
+
+        $this->expectException(AuthorizationException::class);
+        $comment->downloadStoredAttachment();
+    }
+
+    public function test_attachment_action_does_not_read_unrelated_private_files(): void
+    {
+        $ticket = $this->setUpCommentUpload();
+        $comment = $this->commentWithAttachment($ticket);
+        $comment->update(['attachments' => 'arsip/rekap.txt']);
+        Storage::disk('private')->put($comment->attachments, 'rekap');
+
+        Livewire::test(CommentsRelationManager::class, [
+            'ownerRecord' => $ticket,
+            'pageClass' => ViewTicket::class,
+        ])->callAction(TestAction::make('attachment')->table($comment))
+            ->assertNoFileDownloaded()
+            ->assertNotified('Lampiran tidak ditemukan.');
+    }
+
+    public function test_attachment_action_honors_the_destination_unit(): void
+    {
+        $ticket = $this->setUpCommentUpload();
+        $comment = $this->commentWithAttachment($ticket);
+        Storage::disk('private')->put($comment->attachments, 'bukti');
+
+        $staff = User::create(['name' => 'Petugas', 'email' => 'petugas@example.com', 'unit_id' => $ticket->unit_id]);
+        $staff->assignRole('Staff Unit');
+        $staff->givePermissionTo('View:Ticket');
+        $this->actingAs($staff);
+        Livewire::test(CommentsRelationManager::class, [
+            'ownerRecord' => $ticket,
+            'pageClass' => ViewTicket::class,
+        ])->callAction(TestAction::make('attachment')->table($comment))->assertFileDownloaded('bukti.pdf', 'bukti');
+
+        $otherUnit = Unit::create(['name' => 'Finance']);
+        $staff->update(['unit_id' => $otherUnit->id]);
+        $this->actingAs($staff->fresh());
+        $this->assertAttachmentDownloadDenied($ticket, $comment);
+    }
+
+    public function test_edit_keeps_the_private_attachment_without_a_download_url(): void
+    {
+        $ticket = $this->setUpCommentUpload();
+        $comment = $this->commentWithAttachment($ticket);
+        Storage::disk('private')->put($comment->attachments, 'bukti');
+
+        $manager = Livewire::test(CommentsRelationManager::class, [
+            'ownerRecord' => $ticket,
+            'pageClass' => ViewTicket::class,
         ]);
-        $user->assignRole('User');
+        $edit = TestAction::make('edit')->table($comment);
+        $manager->mountAction($edit)
+            ->assertFormFieldExists('comment', fn (RichEditor $editor): bool => ! $editor->hasFileAttachments())
+            ->assertFormFieldExists('attachments', function (FileUpload $field): bool {
+                $info = array_values($field->getUploadedFiles())[0];
 
-        $unit = Unit::create(['name' => 'IT Helpdesk']);
-        $priority = Priority::create(['name' => 'Low']);
-        $status = TicketStatus::create(['name' => 'Open']);
-        $category = ProblemCategory::create(['name' => 'Hardware', 'unit_id' => $unit->id]);
-        $ticket = Ticket::create([
-            'unit_id' => $unit->id,
-            'owner_id' => $user->id,
-            'problem_category_id' => $category->id,
-            'priority_id' => $priority->id,
-            'ticket_statuses_id' => $status->id,
-            'title' => 'Komputer Rusak',
-            'description' => 'Test Ticket',
+                return $info['name'] === 'bukti.pdf' && str_starts_with($info['url'], '#')
+                    && ! $field->isPreviewable() && ! $field->isDownloadable();
+            })
+            ->fillForm(['comment' => '<p>Diperbarui</p>'])
+            ->callMountedAction()
+            ->assertHasNoFormErrors();
+
+        $this->assertSame($comment->attachments, $comment->fresh()->attachments);
+
+        $manager->callAction($edit, data: [
+            'attachments' => [UploadedFile::fake()->createWithContent('baru.txt', 'bukti terbaru')],
+        ])->assertHasNoFormErrors();
+        $path = $comment->fresh()->attachments;
+        $this->assertNotSame($comment->attachments, $path);
+        Storage::disk('public')->assertMissing($path);
+        $manager->callAction(TestAction::make('attachment')->table($comment))
+            ->assertFileDownloaded(basename($path), 'bukti terbaru');
+
+        $manager->callAction($edit, data: ['attachments' => []])->assertHasNoFormErrors();
+        $this->assertNull($comment->fresh()->attachments);
+        $manager->assertActionHidden(TestAction::make('attachment')->table($comment));
+    }
+
+    public function test_comment_cannot_reference_another_stored_attachment_as_an_upload(): void
+    {
+        $ticket = $this->setUpCommentUpload();
+        $path = 'comment-attachments/08-26/lain.pdf';
+        Storage::disk('private')->put($path, 'dokumen lain');
+
+        Livewire::test(CommentsRelationManager::class, [
+            'ownerRecord' => $ticket,
+            'pageClass' => ViewTicket::class,
+        ])
+            ->callAction(TestAction::make('create')->table(), data: [
+                'comment' => '<p>Bukti terlampir.</p>',
+                'attachments' => [$path],
+            ])
+            ->assertHasFormErrors(['attachments']);
+        $this->assertDatabaseCount('comments', 0);
+    }
+
+    private function commentWithAttachment(Ticket $ticket): Comment
+    {
+        return $ticket->comments()->create([
+            'user_id' => $ticket->owner_id,
+            'comment' => 'Bukti terlampir.',
+            'attachments' => 'comment-attachments/08-26/bukti.pdf',
         ]);
-        $comment = Comment::create([
-            'tiket_id' => $ticket->id,
-            'user_id' => $user->id,
-            'comment' => 'Ada lampiran',
-            'attachments' => $path,
-        ]);
+    }
 
-        $this->assertFalse(Storage::disk('local')->exists($path));
-        $this->assertInstanceOf(StreamedResponse::class, $comment->downloadStoredAttachment());
-
-        $missing = Comment::make(['attachments' => 'comment-attachments/08-26/hilang.pdf']);
-        $this->assertNull($missing->downloadStoredAttachment());
+    private function assertAttachmentDownloadDenied(Ticket $ticket, Comment $comment): void
+    {
+        Livewire::test(CommentsRelationManager::class, [
+            'ownerRecord' => $ticket,
+            'pageClass' => ViewTicket::class,
+        ])
+            ->assertActionHidden(TestAction::make('attachment')->table($comment))
+            ->call('mountAction', 'attachment', [], ['table' => true, 'recordKey' => (string) $comment->getKey()])
+            ->assertNoFileDownloaded();
     }
 
     public function test_comments_relation_manager_is_not_read_only_on_view_pages(): void
@@ -112,7 +279,52 @@ class CommentShieldPolicyTest extends TestCase
 
     public function test_pelapor_can_add_a_comment_with_an_attachment_through_the_relation_manager(): void
     {
+        $ticket = $this->setUpCommentUpload();
+
+        Livewire::test(CommentsRelationManager::class, [
+            'ownerRecord' => $ticket,
+            'pageClass' => ViewTicket::class,
+        ])
+            ->callAction(TestAction::make('create')->table(), data: [
+                'comment' => '<p>Bukti terlampir.</p>',
+                'attachments' => [UploadedFile::fake()->create('bukti.pdf', 100, 'application/pdf')],
+            ])
+            ->assertHasNoFormErrors();
+
+        $comment = Comment::query()->where('tiket_id', $ticket->id)->first();
+
+        $this->assertNotNull($comment);
+        $this->assertSame((int) $ticket->owner_id, (int) $comment->user_id);
+        $this->assertStringStartsWith('comment-attachments/', (string) $comment->attachments);
+        Storage::disk('private')->assertExists($comment->attachments);
+        Storage::disk('public')->assertMissing($comment->attachments);
+    }
+
+    #[TestWith(['bukti.html', 'text/html'])]
+    #[TestWith(['bukti.svg', 'image/svg+xml'])]
+    public function test_comment_form_rejects_unsupported_attachments(string $filename, string $mimeType): void
+    {
+        $ticket = $this->setUpCommentUpload();
+
+        Livewire::test(CommentsRelationManager::class, [
+            'ownerRecord' => $ticket,
+            'pageClass' => ViewTicket::class,
+        ])
+            ->callAction(TestAction::make('create')->table(), data: [
+                'comment' => '<p>Bukti terlampir.</p>',
+                'attachments' => [UploadedFile::fake()->create($filename, 1, $mimeType)],
+            ])
+            ->assertHasFormErrors(['attachments']);
+
+        $this->assertDatabaseCount('comments', 0);
+        Storage::disk('private')->assertDirectoryEmpty('comment-attachments');
+        Storage::disk('public')->assertDirectoryEmpty('comment-attachments');
+    }
+
+    private function setUpCommentUpload(): Ticket
+    {
         Storage::fake('public');
+        Storage::fake('private');
         Storage::fake('local');
 
         $user = User::create([
@@ -144,22 +356,7 @@ class CommentShieldPolicyTest extends TestCase
         Filament::bootCurrentPanel();
         $this->actingAs($user);
 
-        Livewire::test(CommentsRelationManager::class, [
-            'ownerRecord' => $ticket,
-            'pageClass' => ViewTicket::class,
-        ])
-            ->callAction(TestAction::make('create')->table(), data: [
-                'comment' => '<p>Bukti terlampir.</p>',
-                'attachments' => [UploadedFile::fake()->create('bukti.pdf', 100, 'application/pdf')],
-            ])
-            ->assertHasNoFormErrors();
-
-        $comment = Comment::query()->where('tiket_id', $ticket->id)->first();
-
-        $this->assertNotNull($comment);
-        $this->assertSame($user->id, (int) $comment->user_id);
-        $this->assertStringStartsWith('comment-attachments/', (string) $comment->attachments);
-        Storage::disk('public')->assertExists($comment->attachments);
+        return $ticket;
     }
 
     public function test_pelapor_user_can_create_and_view_comment(): void
