@@ -107,6 +107,8 @@ Hanya user aktif yang dapat masuk panel. `User::canAccessPanel()` cukup memeriks
 
 `Super Admin` dan `Master Admin` memiliki akses tiket global (`hasGlobalTicketAccess()`). Selain itu, **setiap anggota aktif sebuah divisi adalah penindak** tiket yang masuk ke divisi itu (`user_entities`): ikut di-blast saat tiket baru masuk dan boleh memproses selama belum ada PIC. Divisi asal (`users.unit_id`) selalu ikut menjadi keanggotaan.
 
+Horizon dan Log Viewer hanya untuk akun dengan jangkauan data penuh yang memegang permission `View:Horizon` / `View:LogViewer`; unduh dan hapus log butuh `Download:LogViewer` / `Delete:LogViewer`. Jangkauan data penuh di helpdesk berarti akses tiket global (`hasGlobalTicketAccess()`); secara default hanya `Super Admin` yang memegang keempat permission itu, `Master Admin` tidak. Tautannya ada di kaki sidebar panel, bukan di grup navigasi. `Super Admin` tetap lolos gate Log Viewer lewat `Gate::before`, jadi mencabut permission dari role itu hanya menutup Horizon dan tautannya.
+
 ### Akun uji development
 
 Kredensial berikut hanya dibuat oleh `php artisan db:seed` / `migrate --seed`. Jangan membuat atau mempertahankan kata sandi tetap ini pada lingkungan production.

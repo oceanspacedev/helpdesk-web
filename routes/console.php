@@ -32,7 +32,11 @@ Schedule::command('sla:check-warnings')
 Schedule::command('model:prune', ['--model' => [FilamentException::class]])
     ->daily()
     ->onOneServer();
-Schedule::command('horizon:snapshot')->everyFiveMinutes();
+
+// Metrik Horizon butuh Redis; produksi bisa berjalan dengan QUEUE_CONNECTION=sync.
+Schedule::command('horizon:snapshot')
+    ->everyFiveMinutes()
+    ->when(fn (): bool => config('queue.connections.'.config('queue.default').'.driver') === 'redis');
 
 // Kesehatan integrasi sistem eksternal: admin dikabari saat terputus / pulih.
 Schedule::command('integrations:check')

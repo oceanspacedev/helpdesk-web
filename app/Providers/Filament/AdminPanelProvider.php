@@ -8,7 +8,6 @@ use App\Filament\Livewire\UpdatePassword;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\MyProfile;
 use App\Filament\Widgets\AccountWidget;
-use App\Support\ObservabilityAccess;
 use Apriansyahrs\MekayaTheme\MekayaPlugin;
 use Awcodes\Overlook\OverlookPlugin;
 use Awcodes\Overlook\Widgets\OverlookWidget;
@@ -46,6 +45,11 @@ class AdminPanelProvider extends PanelProvider
                 PanelsRenderHook::AUTH_LOGIN_FORM_AFTER,
                 fn () => view('auth.login-extra'),
             )
+            // Tautan Horizon dan Log Viewer di footer sidebar Mekaya (hanya untuk yang berhak, lihat ObservabilityAccess).
+            ->renderHook(
+                PanelsRenderHook::SIDEBAR_FOOTER,
+                fn () => view('filament.observability-sidebar-footer'),
+            )
             ->spa()
             ->unsavedChangesAlerts()
             ->colors([
@@ -63,7 +67,6 @@ class AdminPanelProvider extends PanelProvider
                 Dashboard::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
-            ->navigationItems(ObservabilityAccess::filamentNavigationItems())
             ->widgets([
                 AccountWidget::class,
                 OverlookWidget::class,

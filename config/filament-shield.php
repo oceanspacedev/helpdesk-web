@@ -118,6 +118,12 @@ return [
         'Delete:Comment' => 'Delete Comment',
         'Restore:Comment' => 'Restore Comment',
         'ForceDelete:Comment' => 'Force Delete Comment',
+        // Horizon dan Log Viewer (App\Support\ObservabilityAccess). Tanpa daftar
+        // ini, menyimpan role di halaman Roles menghapus permission-nya.
+        'View:Horizon' => 'Lihat Horizon (termasuk retry job)',
+        'View:LogViewer' => 'Lihat Log Viewer',
+        'Download:LogViewer' => 'Unduh file log',
+        'Delete:LogViewer' => 'Hapus file log',
     ],
 
     'discovery' => [
