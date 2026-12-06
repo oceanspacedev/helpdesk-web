@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\UserResource\RelationManagers;
 
+use App\Models\User;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -36,13 +37,27 @@ class RolesRelationManager extends RelationManager
             ->filters([
             ])
             ->headerActions([
-                Actions\AttachAction::make(),
+                Actions\AttachAction::make()
+                    ->visible(fn (): bool => self::canManageRoles()),
             ])
             ->actions([
-                Actions\DetachAction::make(),
+                Actions\DetachAction::make()
+                    ->visible(fn (): bool => self::canManageRoles()),
             ])
             ->bulkActions([
-                Actions\DetachBulkAction::make(),
+                Actions\DetachBulkAction::make()
+                    ->visible(fn (): bool => self::canManageRoles()),
             ]);
+    }
+
+    /**
+     * Peran hanya diatur Super Admin. Siapa pun yang bisa menambah peran bisa
+     * menjadikan dirinya Super Admin, jadi izin ViewAny:Role saja tidak cukup.
+     */
+    private static function canManageRoles(): bool
+    {
+        $user = auth()->user();
+
+        return $user instanceof User && $user->isSuperAdmin();
     }
 }

@@ -145,6 +145,14 @@ class TalentaEmployeeSync
                     continue;
                 }
 
+                // Data Super Admin tidak diambil dari file: siapa pun yang bisa
+                // mengunggah file bisa mengganti emailnya lalu masuk lewat OTP.
+                if ($user?->isSuperAdmin()) {
+                    $report['users_skipped'][$label] = 'Akun Super Admin tidak disinkron dari file.';
+
+                    continue;
+                }
+
                 if (! $user) {
                     $reason = $this->creationBlocker($row, $phoneOwners);
                     if ($reason !== null) {
@@ -201,6 +209,11 @@ class TalentaEmployeeSync
      */
     public function applyProfile(User $user, array $employee): void
     {
+        // Sama dengan run(): akun Super Admin tidak diisi dari file karyawan.
+        if ($user->isSuperAdmin()) {
+            return;
+        }
+
         $this->loadMasterData();
         $row = $this->row($employee);
         if ($row === null) {
@@ -261,7 +274,9 @@ class TalentaEmployeeSync
             $changed = $changed || $attached !== [];
         }
 
-        if ($user->roles()->doesntExist() && Role::query()->where('name', self::DEFAULT_ROLE)->exists()) {
+        // Untuk akun yang sudah ada, relasi roles sudah dimuat isSuperAdmin(),
+        // jadi dipakai ulang tanpa query baru per baris.
+        if ($user->roles->isEmpty() && Role::query()->where('name', self::DEFAULT_ROLE)->exists()) {
             $user->assignRole(self::DEFAULT_ROLE);
             $changed = true;
         }

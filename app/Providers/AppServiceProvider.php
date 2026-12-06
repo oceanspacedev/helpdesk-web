@@ -19,7 +19,9 @@ use App\Support\ObservabilityAccess;
 use BezhanSalleh\FilamentExceptions\Models\Exception;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -27,6 +29,8 @@ use Livewire\Livewire;
 use Spatie\Activitylog\Models\Activity;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use STS\FilamentImpersonate\Events\EnterImpersonation;
+use STS\FilamentImpersonate\Events\LeaveImpersonation;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -64,6 +68,29 @@ class AppServiceProvider extends ServiceProvider
         });
     }
 
+    /**
+     * Helpdesk belum memakai activity log, jadi masuk dan keluar "Masuk sebagai
+     * user" dicatat ke log aplikasi agar bisa diaudit.
+     */
+    protected function logImpersonation(): void
+    {
+        Event::listen(EnterImpersonation::class, function (EnterImpersonation $event): void {
+            Log::info('Impersonation started.', [
+                'impersonator_id' => $event->impersonator->getAuthIdentifier(),
+                'impersonated_id' => $event->impersonated->getAuthIdentifier(),
+                'ip' => request()->ip(),
+            ]);
+        });
+
+        Event::listen(LeaveImpersonation::class, function (LeaveImpersonation $event): void {
+            Log::info('Impersonation ended.', [
+                'impersonator_id' => $event->impersonator->getAuthIdentifier(),
+                'impersonated_id' => $event->impersonated?->getAuthIdentifier(),
+                'ip' => request()->ip(),
+            ]);
+        });
+    }
+
     public function boot(): void
     {
         Livewire::component('phone-login', PhoneLogin::class);
@@ -72,6 +99,7 @@ class AppServiceProvider extends ServiceProvider
         Livewire::component('app.filament.livewire.update-password', UpdatePassword::class);
         ObservabilityAccess::register();
         $this->registerAuthorization();
+        $this->logImpersonation();
 
         View::prependNamespace('filament-panels', resource_path('views/vendor/filament-panels'));
 

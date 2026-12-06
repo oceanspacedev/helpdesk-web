@@ -10,6 +10,7 @@ use App\Support\PhoneNumber;
 use App\Support\SchemaPresence;
 use BezhanSalleh\FilamentShield\Traits\HasPanelShield;
 use Carbon\Carbon;
+use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
@@ -360,6 +361,27 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
     public function isSuperAdmin(): bool
     {
         return $this->hasRole(config('filament-shield.super_admin.name', 'Super Admin'));
+    }
+
+    /**
+     * "Masuk sebagai user" (filament-impersonate) hanya untuk Super Admin.
+     * Tanpa method ini paket mengizinkan siapa pun yang bisa membuka halaman user.
+     */
+    public function canImpersonate(): bool
+    {
+        return $this->isSuperAdmin();
+    }
+
+    /**
+     * Super Admin tidak bisa dimasuki karena siapa pun yang masuk sebagai Super
+     * Admin memegang semua hak lewat Gate::before. User nonaktif atau terhapus
+     * juga tidak, karena tidak bisa membuka panel.
+     */
+    public function canBeImpersonated(): bool
+    {
+        return ! $this->isSuperAdmin()
+            && ! $this->trashed()
+            && $this->canAccessPanel(Filament::getCurrentOrDefaultPanel());
     }
 
     /**

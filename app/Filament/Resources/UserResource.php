@@ -36,19 +36,22 @@ class UserResource extends Resource
 
     public static function form(Schema $form): Schema
     {
-        // Kontrak kerja (nama, badan usaha, divisi asal, jabatan, level) mengikuti
-        // Talenta dan ditimpa setiap sinkron, jadi dikunci untuk user dari Talenta.
-        $fromTalenta = fn (?User $record): bool => static::isSyncedFromTalenta($record);
-        $talentaEmail = fn (?User $record): bool => (bool) $record?->hasTalentaEmail();
+        // Kontrak kerja (nama, badan usaha, divisi asal, jabatan, level) dan email
+        // dari Talenta ditimpa setiap sinkron, jadi dikunci. Akun Super Admin tidak
+        // ikut sinkron, jadi datanya tetap diubah di sini.
+        $fromTalenta = fn (?User $record): bool => static::isLockedToTalenta($record);
+        $talentaEmail = fn (?User $record): bool => static::hasLockedTalentaEmail($record);
 
         return $form
             ->columns(['default' => 1, 'lg' => 3])
             ->schema([
                 Group::make([
                     Section::make('Informasi Pengguna')
-                        ->description(fn (?User $record): string => static::isSyncedFromTalenta($record)
-                            ? 'Data kontrak mengikuti Talenta dan dikunci. Ubah di Talenta lalu import ulang JSON Talenta.'
-                            : 'Kontrak kerja karyawan: satu badan usaha dan satu divisi asal.')
+                        ->description(fn (?User $record): string => match (true) {
+                            static::isLockedToTalenta($record) => 'Data kontrak mengikuti Talenta dan dikunci. Ubah di Talenta lalu import ulang JSON Talenta.',
+                            static::isSyncedFromTalenta($record) => 'Akun Super Admin tidak ikut sinkron Talenta, jadi data kontraknya diubah di sini.',
+                            default => 'Kontrak kerja karyawan: satu badan usaha dan satu divisi asal.',
+                        })
                         ->columns(['default' => 1, 'sm' => 2])
                         ->schema([
                             Forms\Components\TextInput::make('name')
@@ -72,7 +75,7 @@ class UserResource extends Resource
                                 ->preload()
                                 ->disabled($fromTalenta)
                                 // Select yang dikunci tetap memunculkan tombol hapus.
-                                ->selectablePlaceholder(fn (?User $record): bool => ! static::isSyncedFromTalenta($record)),
+                                ->selectablePlaceholder(fn (?User $record): bool => ! static::isLockedToTalenta($record)),
                             Forms\Components\Select::make('unit_id')
                                 ->label('Divisi Asal')
                                 ->relationship('unit', 'name')
@@ -80,7 +83,7 @@ class UserResource extends Resource
                                 ->preload()
                                 ->disabled($fromTalenta)
                                 // Select yang dikunci tetap memunculkan tombol hapus.
-                                ->selectablePlaceholder(fn (?User $record): bool => ! static::isSyncedFromTalenta($record)),
+                                ->selectablePlaceholder(fn (?User $record): bool => ! static::isLockedToTalenta($record)),
                             Forms\Components\TextInput::make('job_title')
                                 ->label('Jabatan')
                                 ->maxLength(150)
@@ -106,7 +109,7 @@ class UserResource extends Resource
                                 ->email()
                                 ->maxLength(255)
                                 ->disabled($talentaEmail)
-                                ->helperText(fn (?User $record): ?string => $record?->hasTalentaEmail()
+                                ->helperText(fn (?User $record): ?string => static::hasLockedTalentaEmail($record)
                                     ? 'Mengikuti Talenta.'
                                     : null),
                             Forms\Components\TextInput::make('password')
@@ -161,7 +164,7 @@ class UserResource extends Resource
                                 ->disableOptionWhen(fn (string $value, ?User $record): bool => $value === User::EMAIL_VERIFIED_VIA_TALENTA
                                     && ! $record?->hasTalentaEmail())
                                 ->disabled($talentaEmail)
-                                ->helperText(fn (?User $record): ?string => $record?->hasTalentaEmail()
+                                ->helperText(fn (?User $record): ?string => static::hasLockedTalentaEmail($record)
                                     ? null
                                     : 'Pilih "Diverifikasi administrator" hanya setelah kepemilikan email diperiksa.'),
                         ]),
@@ -323,20 +326,23 @@ class UserResource extends Resource
             ->persistSearchInSession()
             ->persistSortInSession()
             ->actions([
+                // Siapa yang boleh dan siapa yang bisa dimasuki diatur
+                // User::canImpersonate() dan canBeImpersonated(), sama dengan
+                // aksi di halaman View.
                 Impersonate::make()
-                    ->redirectTo(route('filament.admin.pages.dashboard'))
-                    ->hidden(
-                        fn () => ! auth()
-                            ->user()
-                            ->hasAnyRole(['Super Admin']),
-                    ),
+                    ->redirectTo(route('filament.admin.pages.dashboard')),
                 Actions\ViewAction::make(),
                 Actions\EditAction::make(),
             ])
             ->bulkActions([
-                Actions\DeleteBulkAction::make(),
-                Actions\ForceDeleteBulkAction::make(),
-                Actions\RestoreBulkAction::make(),
+                // Aksi massal memeriksa tiap baris dengan UserPolicy, supaya
+                // akun Super Admin ikut terlindungi seperti di halaman Edit.
+                Actions\DeleteBulkAction::make()
+                    ->authorizeIndividualRecords('delete'),
+                Actions\ForceDeleteBulkAction::make()
+                    ->authorizeIndividualRecords('forceDelete'),
+                Actions\RestoreBulkAction::make()
+                    ->authorizeIndividualRecords('restore'),
             ]);
     }
 
@@ -375,6 +381,21 @@ class UserResource extends Resource
     public static function isSyncedFromTalenta(?User $user): bool
     {
         return $user?->exists === true && filled($user->getOriginal('identity'));
+    }
+
+    /**
+     * Data dari Talenta dikunci di form karena ditimpa setiap sinkron. Sinkron
+     * melewati akun Super Admin, jadi akun itu tetap diubah lewat form. Halaman
+     * Edit-nya hanya terbuka untuk Super Admin (UserPolicy).
+     */
+    public static function isLockedToTalenta(?User $user): bool
+    {
+        return static::isSyncedFromTalenta($user) && ! $user?->isSuperAdmin();
+    }
+
+    public static function hasLockedTalentaEmail(?User $user): bool
+    {
+        return $user?->hasTalentaEmail() === true && ! $user->isSuperAdmin();
     }
 
     /**

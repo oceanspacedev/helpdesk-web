@@ -2,13 +2,19 @@
 
 namespace App\Policies;
 
-use Illuminate\Foundation\Auth\User as AuthUser;
+use App\Models\User;
 use Illuminate\Auth\Access\HandlesAuthorization;
+use Illuminate\Foundation\Auth\User as AuthUser;
 
+/**
+ * Dibuat Shield, lalu ditambah aturan untuk akun Super Admin. Jalankan
+ * `shield:generate` dengan `--ignore-existing-policies` agar file ini tidak
+ * tertimpa.
+ */
 class UserPolicy
 {
     use HandlesAuthorization;
-    
+
     public function viewAny(AuthUser $authUser): bool
     {
         return $authUser->can('ViewAny:User');
@@ -24,14 +30,14 @@ class UserPolicy
         return $authUser->can('Create:User');
     }
 
-    public function update(AuthUser $authUser): bool
+    public function update(AuthUser $authUser, ?User $user = null): bool
     {
-        return $authUser->can('Update:User');
+        return $authUser->can('Update:User') && ! $this->isSuperAdmin($user);
     }
 
-    public function delete(AuthUser $authUser): bool
+    public function delete(AuthUser $authUser, ?User $user = null): bool
     {
-        return $authUser->can('Delete:User');
+        return $authUser->can('Delete:User') && ! $this->isSuperAdmin($user);
     }
 
     public function deleteAny(AuthUser $authUser): bool
@@ -39,14 +45,14 @@ class UserPolicy
         return $authUser->can('DeleteAny:User');
     }
 
-    public function restore(AuthUser $authUser): bool
+    public function restore(AuthUser $authUser, ?User $user = null): bool
     {
-        return $authUser->can('Restore:User');
+        return $authUser->can('Restore:User') && ! $this->isSuperAdmin($user);
     }
 
-    public function forceDelete(AuthUser $authUser): bool
+    public function forceDelete(AuthUser $authUser, ?User $user = null): bool
     {
-        return $authUser->can('ForceDelete:User');
+        return $authUser->can('ForceDelete:User') && ! $this->isSuperAdmin($user);
     }
 
     public function forceDeleteAny(AuthUser $authUser): bool
@@ -69,4 +75,14 @@ class UserPolicy
         return $authUser->can('Reorder:User');
     }
 
+    /**
+     * Akun Super Admin hanya bisa diubah, dihapus, atau dipulihkan oleh Super
+     * Admin (lolos lewat Gate::before). Tanpa aturan ini pemegang Update:User
+     * bisa mengganti password, email, atau nomor HP Super Admin lalu masuk
+     * sebagai dia.
+     */
+    private function isSuperAdmin(?User $user): bool
+    {
+        return $user?->isSuperAdmin() ?? false;
+    }
 }

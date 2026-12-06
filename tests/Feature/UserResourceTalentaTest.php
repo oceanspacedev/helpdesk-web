@@ -271,9 +271,8 @@ class UserResourceTalentaTest extends TestCase
         $this->assertFalse($form->getComponent('business_entity_id')->canSelectPlaceholder());
         $this->assertFalse($form->getComponent('unit_id')->canSelectPlaceholder());
 
-        $view = Livewire::test(ViewUser::class, ['record' => $employee->getRouteKey()])
-            ->assertActionExists('impersonate')
-            ->assertSee('Masuk sebagai user');
+        // Aksi "Masuk sebagai user" diuji di UserImpersonationTest.
+        $view = Livewire::test(ViewUser::class, ['record' => $employee->getRouteKey()]);
 
         $infolist = UserResource::infolist(FilamentSchema::make($view->instance())->record($employee->fresh()));
         $status = $infolist->getComponent(fn ($component): bool => method_exists($component, 'getName') && $component->getName() === 'is_active', withHidden: true);
