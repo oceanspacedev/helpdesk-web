@@ -799,6 +799,8 @@ Temukan binary PHP dengan `command -v php`. Pantau dan rotasi log scheduler. Com
 | `php artisan sla:check-warnings` | Cek dan kirim peringatan SLA sekarang |
 | `php artisan helpdesk:sync-employees` | Preview/simpan sinkron data karyawan Talenta |
 | `php artisan permissions:sync-super-role` | Buat permission yang dikenal aplikasi dan pasang semuanya ke `Super Admin` (jalankan setiap deploy) |
+| `php artisan permissions:prune-stale` | Daftar permission usang (tidak ada di katalog); tanpa `--force` hanya membaca, `--force` menghapusnya. Langkah manual setelah daftarnya dibaca |
+| `php artisan foundation:audit` | Cek data sebelum rilis (hanya membaca): lingkungan, antrean/Redis, pemegang role dan permission penting, jumlah permission usang |
 | `php artisan schedule:work` | Menjalankan scheduler di proses foreground (local) |
 | `php artisan optimize:clear` | Menghapus cache config, route, event, dan view |
 

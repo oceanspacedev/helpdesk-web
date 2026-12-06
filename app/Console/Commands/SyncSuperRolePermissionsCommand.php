@@ -3,9 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
-use BezhanSalleh\FilamentShield\Facades\FilamentShield;
-use BezhanSalleh\FilamentShield\Support\Utils;
-use Filament\Facades\Filament;
+use App\Support\PermissionCatalog;
 use Illuminate\Console\Command;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -27,9 +25,11 @@ class SyncSuperRolePermissionsCommand extends Command
         $registrar = app(PermissionRegistrar::class);
         $registrar->forgetCachedPermissions();
 
-        Filament::setCurrentPanel(Filament::getPanel('admin'));
-
-        $guard = Utils::getFilamentAuthGuard();
+        // Katalog dan guard dibaca lebih dulu: PermissionCatalog memuat ulang
+        // config Shield dari file bila config di-cache, dan nama role di
+        // bawah ikut config itu.
+        $catalog = PermissionCatalog::names();
+        $guard = PermissionCatalog::guard();
         $superAdmin = $registrar->getRoleClass()::query()
             ->where('name', User::superAdminRoleName())
             ->where('guard_name', $guard)
@@ -43,7 +43,7 @@ class SyncSuperRolePermissionsCommand extends Command
 
         $permissionClass = $registrar->getPermissionClass();
         $existing = $permissionClass::query()->where('guard_name', $guard)->pluck('name')->all();
-        $missing = array_values(array_diff(FilamentShield::getEntitiesPermissions(), $existing));
+        $missing = array_values(array_diff($catalog, $existing));
 
         foreach ($missing as $name) {
             $permissionClass::create(['name' => $name, 'guard_name' => $guard]);
