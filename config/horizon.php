@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\RejectDeactivatedObservabilitySession;
 use Illuminate\Support\Str;
 
 return [
@@ -17,7 +18,8 @@ return [
         Str::slug((string) env('APP_NAME', 'laravel'), '_').'_horizon:'
     ),
 
-    'middleware' => ['web'],
+    // Dipakai rute UI maupun API Horizon.
+    'middleware' => ['web', RejectDeactivatedObservabilitySession::class],
 
     'waits' => [
         'redis:default' => 60,

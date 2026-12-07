@@ -95,12 +95,22 @@ final class ObservabilityAccess
     }
 
     /**
+     * A session outlives deactivation: the account behind it must still be
+     * active and not deleted. Guests are left to the authorization that follows.
+     */
+    public static function isDeactivated(?Authenticatable $user): bool
+    {
+        return $user instanceof User && (! $user->is_active || $user->trashed());
+    }
+
+    /**
      * Logs and job payloads hold every unit's data, so the permission alone is
      * not enough: the user must also have global ticket access.
      */
     private static function granted(?Authenticatable $user, string $permission): bool
     {
         return $user instanceof User
+            && ! self::isDeactivated($user)
             && $user->hasGlobalTicketAccess()
             && $user->checkPermissionTo($permission);
     }

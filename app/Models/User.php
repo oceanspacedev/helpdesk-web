@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Spatie\Permission\Models\Role;
@@ -470,8 +471,9 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
 
     /**
      * Pelaku dengan akses tiket global menjangkau semua akun. Pelaku lain hanya
-     * menjangkau akun tanpa akses global yang semua divisinya juga ia tangani,
-     * dan Admin Unit hanya bisa dimasuki sesama Admin Unit.
+     * menjangkau akun tanpa akses global yang semua divisinya juga ia tangani
+     * dan yang tidak melihat tiket di luar jangkauan pelaku; Admin Unit hanya
+     * bisa dimasuki sesama Admin Unit.
      */
     private function hasReachWithin(self $impersonator): bool
     {
@@ -490,7 +492,37 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
         $unitIds = $this->assignedUnitIds();
 
         return $unitIds !== []
-            && array_diff($unitIds, $impersonator->assignedUnitIds()) === [];
+            && array_diff($unitIds, $impersonator->assignedUnitIds()) === []
+            && ! $this->seesRecordsBeyond($impersonator);
+    }
+
+    /**
+     * Tiket dan pengajuan eksternal juga terlihat oleh pengirimnya, ke unit
+     * mana pun tujuannya. Akun yang mengirim tiket ke unit di luar jangkauan
+     * pelaku akan membuka tiket itu (beserta komentar dan lampirannya) bagi
+     * pelaku, jadi cakupan visibleTo() kedua akun dibandingkan langsung.
+     * Tiket terhapus ikut dihitung karena masih bisa dibuka lewat filter.
+     */
+    private function seesRecordsBeyond(self $impersonator): bool
+    {
+        foreach ([Ticket::class, ExternalSubmission::class] as $model) {
+            $instance = new $model;
+
+            if (! SchemaPresence::has($instance->getTable())) {
+                continue;
+            }
+
+            $key = $instance->getQualifiedKeyName();
+            $scope = fn (self $user): Builder => $model::query()
+                ->withoutGlobalScope(SoftDeletingScope::class)
+                ->visibleTo($user);
+
+            if ($scope($this)->whereNotIn($key, $scope($impersonator)->select($key))->exists()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

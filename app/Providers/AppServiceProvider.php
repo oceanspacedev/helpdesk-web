@@ -71,8 +71,8 @@ class AppServiceProvider extends ServiceProvider
     }
 
     /**
-     * Aplikasi memeriksa role ini lewat namanya, jadi tidak boleh dihapus atau
-     * diganti namanya dari halaman Roles. Gate::before meloloskan Super Admin
+     * Aplikasi memeriksa role ini lewat nama dan guard-nya, jadi tidak boleh
+     * dihapus, diganti namanya, atau dipindah guard dari halaman Roles. Gate::before meloloskan Super Admin
      * dari RolePolicy, karena itu dijaga di event model.
      */
     protected function protectSystemRoles(): void
@@ -80,9 +80,20 @@ class AppServiceProvider extends ServiceProvider
         Role::deleting(fn (Role $role): bool => ! in_array($role->name, User::systemRoleNames(), true));
 
         Role::updating(function (Role $role): void {
-            if ($role->isDirty('name') && in_array((string) $role->getOriginal('name'), User::systemRoleNames(), true)) {
+            if (! in_array((string) $role->getOriginal('name'), User::systemRoleNames(), true)) {
+                return;
+            }
+
+            if ($role->isDirty('name')) {
                 throw ValidationException::withMessages([
                     'data.name' => 'Nama role sistem tidak boleh diubah karena dipakai langsung oleh aplikasi.',
+                ]);
+            }
+
+            // Role sistem dicari di guard web saat diberikan ke akun dan saat sinkronisasi.
+            if ($role->isDirty('guard_name')) {
+                throw ValidationException::withMessages([
+                    'data.guard_name' => 'Guard role sistem tidak boleh diubah karena dipakai langsung oleh aplikasi.',
                 ]);
             }
         });

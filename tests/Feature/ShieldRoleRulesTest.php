@@ -314,6 +314,41 @@ class ShieldRoleRulesTest extends TestCase
         $this->assertTrue($custom->delete());
     }
 
+    public function test_system_roles_cannot_leave_the_web_guard(): void
+    {
+        $this->seedRoles();
+        $this->actingAs($this->makeUser('Super Admin'));
+
+        foreach (self::SYSTEM_ROLES as $name) {
+            $role = Role::findByName($name);
+            $permissions = $this->permissionNames($name);
+
+            try {
+                $role->update(['guard_name' => 'api']);
+                $this->fail('Guard '.$name.' tidak boleh diubah.');
+            } catch (ValidationException $exception) {
+                $this->assertSame(
+                    ['data.guard_name' => ['Guard role sistem tidak boleh diubah karena dipakai langsung oleh aplikasi.']],
+                    $exception->errors(),
+                );
+            }
+
+            Livewire::test(EditRole::class, ['record' => $role->getKey()])
+                ->fillForm(['guard_name' => 'api'])
+                ->call('save')
+                ->assertHasFormErrors(['guard_name']);
+
+            app(PermissionRegistrar::class)->forgetCachedPermissions();
+            $this->assertSame('web', Role::query()->findOrFail($role->getKey())->guard_name, $name);
+            $this->assertSame($permissions, $this->permissionNames($name), $name);
+        }
+
+        // Role lain tetap bebas.
+        $custom = Role::create(['name' => 'Auditor', 'guard_name' => 'web']);
+        $custom->update(['guard_name' => 'api']);
+        $this->assertSame('api', $custom->fresh()->guard_name);
+    }
+
     public function test_super_admin_passes_every_gate_even_without_the_permission_rows(): void
     {
         $this->seedRoles();

@@ -114,6 +114,46 @@ class CommentShieldPolicyTest extends TestCase
         $private->assertMissing('comment-attachments');
     }
 
+    public function test_privatization_fails_while_an_inline_image_of_an_old_comment_is_still_public(): void
+    {
+        $ticket = $this->setUpCommentUpload();
+        $public = Storage::disk('public');
+        $public->put('comment-attachments/08-26/bukti.pdf', 'lampiran lama');
+        $public->put('AbC123.png', 'gambar sisipan');
+        $public->put('lama/foto 1.jpg', 'gambar sisipan');
+        $public->put('trix.png', 'gambar sisipan');
+        $public->put('tidak-dirujuk.png', 'berkas lain');
+
+        $absolute = $this->commentWithBody($ticket, '<p>Lihat <img src="https://helpdesk-lama.example.test/storage/AbC123.png?v=1"></p>');
+        $relative = $this->commentWithBody($ticket, '<a href="/storage/lama/foto%201.jpg">foto</a>');
+        $trix = $this->commentWithBody($ticket, '<figure data-trix-attachment="{&quot;url&quot;:&quot;http:\/\/localhost\/storage\/trix.png&quot;}"></figure>');
+        $trix->delete();
+        // Berkasnya sudah tidak ada di disk publik, atau bukan berkas lokal.
+        $this->commentWithBody($ticket, '<img src="/storage/sudah-hilang.png"><img src="https://cdn.example.test/gambar.png">');
+        $this->commentWithBody($ticket, '<img src="/storage/../private/rahasia.png">');
+
+        $this->artisan('helpdesk:privatize-comment-attachments')
+            ->expectsOutputToContain('3 berkas sisipan di isi komentar masih terbuka di disk publik')
+            ->expectsTable(['ID komentar', 'Path di disk publik'], [
+                [$absolute->id, 'AbC123.png'],
+                [$relative->id, 'lama/foto 1.jpg'],
+                [$trix->id, 'trix.png'],
+            ])
+            ->assertFailed();
+
+        // Direktori lampiran tetap dipindahkan; berkas sisipan tidak disentuh.
+        Storage::disk('private')->assertExists('comment-attachments/08-26/bukti.pdf');
+        $public->assertMissing('comment-attachments/08-26/bukti.pdf');
+        $public->assertExists('AbC123.png');
+
+        $public->delete(['AbC123.png', 'lama/foto 1.jpg', 'trix.png']);
+
+        $this->artisan('helpdesk:privatize-comment-attachments')
+            ->expectsOutputToContain('Tidak ada berkas sisipan komentar yang masih terbuka di disk publik.')
+            ->assertSuccessful();
+        $public->assertExists('tidak-dirujuk.png');
+    }
+
     public function test_attachment_action_checks_ticket_access_even_for_the_comment_author(): void
     {
         $ticket = $this->setUpCommentUpload();
@@ -249,6 +289,11 @@ class CommentShieldPolicyTest extends TestCase
             ])
             ->assertHasFormErrors(['attachments']);
         $this->assertDatabaseCount('comments', 0);
+    }
+
+    private function commentWithBody(Ticket $ticket, string $body): Comment
+    {
+        return $ticket->comments()->create(['user_id' => $ticket->owner_id, 'comment' => $body]);
     }
 
     private function commentWithAttachment(Ticket $ticket): Comment

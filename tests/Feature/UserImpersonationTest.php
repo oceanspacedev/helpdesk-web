@@ -6,6 +6,10 @@ use App\Filament\Resources\UserResource;
 use App\Filament\Resources\UserResource\Pages\EditUser;
 use App\Filament\Resources\UserResource\Pages\ListUsers;
 use App\Filament\Resources\UserResource\Pages\ViewUser;
+use App\Models\Priority;
+use App\Models\ProblemCategory;
+use App\Models\Ticket;
+use App\Models\TicketStatus;
 use App\Models\Unit;
 use App\Models\User;
 use App\Support\AuditedImpersonateManager;
@@ -280,6 +284,50 @@ class UserImpersonationTest extends TestCase
         $this->assertFalse($otherUnit->canBeImpersonated(), 'Divisi lain.');
         $this->assertFalse($bothUnits->canBeImpersonated(), 'Menangani divisi di luar jangkauan pelaku.');
         $this->assertFalse($noUnit->canBeImpersonated(), 'Tanpa divisi.');
+    }
+
+    public function test_unit_scoped_impersonator_cannot_enter_an_account_that_sees_tickets_beyond_their_reach(): void
+    {
+        $unitAdmin = $this->makeUser('Admin Unit', unit: $this->it, permissions: [self::PERMISSION]);
+        $reportsToHr = $this->makeUser('Staff Unit', unit: $this->it);
+        $reportsToIt = $this->makeUser('Staff Unit', unit: $this->it);
+        $deletedReportToHr = $this->makeUser('Staff Unit', unit: $this->it);
+        $submitsToHr = $this->makeUser('Staff Unit', unit: $this->it);
+        $submitsToIt = $this->makeUser('Staff Unit', unit: $this->it);
+
+        // Tiket terlihat oleh pengirimnya, ke unit mana pun tujuannya (Ticket::visibleTo()).
+        $this->makeTicket($reportsToHr, $this->hr);
+        $this->makeTicket($reportsToIt, $this->it);
+        $this->makeTicket($deletedReportToHr, $this->hr)->delete();
+        $this->makeExternalSubmission($submitsToHr, $this->hr);
+        $this->makeExternalSubmission($submitsToIt, $this->it);
+
+        $this->actingAs($unitAdmin);
+
+        $this->assertFalse($reportsToHr->canBeImpersonated(), 'Tiket miliknya ditujukan ke divisi lain.');
+        $this->assertTrue($reportsToIt->canBeImpersonated(), 'Tiket miliknya masuk ke divisi pelaku.');
+        $this->assertFalse($deletedReportToHr->canBeImpersonated(), 'Tiket terhapus ke divisi lain.');
+        $this->assertFalse($submitsToHr->canBeImpersonated(), 'Pengajuan eksternal ke divisi lain.');
+        $this->assertTrue($submitsToIt->canBeImpersonated(), 'Pengajuan eksternal ke divisi pelaku.');
+
+        // Pelaku dengan akses tiket global melihat semua tiket itu.
+        $this->actingAs($this->makeUser('Master Admin', permissions: [self::PERMISSION, 'ViewAny:User', 'View:User']));
+
+        $this->assertTrue($reportsToHr->fresh()->canBeImpersonated());
+    }
+
+    public function test_forged_call_cannot_enter_an_account_that_sees_tickets_beyond_the_impersonators_reach(): void
+    {
+        $unitAdmin = $this->makeUser('Admin Unit', unit: $this->it, permissions: [self::PERMISSION]);
+        $target = $this->makeUser('Staff Unit', unit: $this->it);
+        $this->makeTicket($target, $this->hr);
+
+        $this->actingAs($unitAdmin);
+
+        $this->forgeTableAction(Livewire::test(ListUsers::class), $target);
+
+        $this->assertSame($unitAdmin->getKey(), Filament::auth()->id());
+        $this->assertFalse(Impersonation::isImpersonating());
     }
 
     public function test_unit_staff_cannot_enter_the_admin_of_their_unit(): void
@@ -832,6 +880,38 @@ class UserImpersonationTest extends TestCase
         }
 
         return $user->fresh();
+    }
+
+    private function makeTicket(User $owner, Unit $destination): Ticket
+    {
+        $this->sequence++;
+
+        return Ticket::withoutEvents(fn (): Ticket => Ticket::create([
+            'priority_id' => Priority::query()->firstOrCreate(['name' => 'Normal'])->id,
+            'unit_id' => $destination->id,
+            'owner_id' => $owner->id,
+            'problem_category_id' => ProblemCategory::query()->firstOrCreate(
+                ['unit_id' => $destination->id, 'name' => 'Umum '.$destination->name],
+            )->id,
+            'title' => 'Tiket '.$this->sequence,
+            'description' => 'Isi tiket.',
+            'ticket_statuses_id' => TicketStatus::OPEN,
+        ]));
+    }
+
+    private function makeExternalSubmission(User $submitter, Unit $destination): void
+    {
+        $this->sequence++;
+
+        DB::table('external_submissions')->insert([
+            'integration_id' => 1,
+            'user_id' => $submitter->id,
+            'unit_id' => $destination->id,
+            'external_ref' => 'EXT-'.$this->sequence,
+            'title' => 'Pengajuan '.$this->sequence,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
     }
 
     private function enter(User $impersonator, User $target): void

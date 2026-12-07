@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\RejectDeactivatedObservabilitySession;
 use App\Models\User;
 use App\Support\ObservabilityAccess;
 use BezhanSalleh\FilamentShield\Facades\FilamentShield;
@@ -11,10 +12,13 @@ use Filament\Facades\Filament;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Horizon\Http\Middleware\Authenticate as HorizonAuthenticate;
 use Livewire\Livewire;
+use Opcodes\LogViewer\Http\Middleware\AuthorizeLogViewer;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -262,6 +266,82 @@ class ObservabilityAccessTest extends TestCase
         $this->actingAs($this->makeUser('Master Admin'))->get(self::LOG_VIEWER_API)->assertForbidden();
         $this->actingAs($this->makeUser('Master Admin', ['View:Horizon']))->get(self::LOG_VIEWER_API)->assertForbidden();
         $this->actingAs($this->makeUser('Admin Unit', ['View:LogViewer']))->get(self::LOG_VIEWER_API)->assertForbidden();
+    }
+
+    public function test_a_session_of_a_deactivated_account_is_refused_on_every_ui_and_api_route(): void
+    {
+        $this->withHeader('Referer', 'https://helpdesk.example.test/log-viewer');
+
+        $urls = ['/horizon', '/horizon/api/stats', '/log-viewer', self::LOG_VIEWER_API];
+        $accounts = [
+            'Super Admin' => $this->makeUser('Super Admin'),
+            'Master Admin' => $this->makeUser('Master Admin', self::PERMISSIONS),
+        ];
+
+        foreach ($accounts as $label => $user) {
+            // Sesi dibuat lewat login selagi akun masih aktif.
+            $this->actingAs($user);
+            $this->get('/horizon')->assertOk();
+            $this->get('/log-viewer')->assertOk();
+            $this->get(self::LOG_VIEWER_API)->assertOk();
+
+            User::query()->whereKey($user->getKey())->update(['is_active' => false]);
+            // Guard membaca ulang akun dari database pada request berikutnya.
+            $this->app['auth']->forgetGuards();
+            $session = [$this->app['auth']->guard('web')->getName() => $user->getKey()];
+
+            foreach ($urls as $url) {
+                $this->withSession($session)->get($url)->assertForbidden();
+                $this->app['auth']->forgetGuards();
+            }
+
+            $inactive = $user->fresh();
+            foreach (['canViewHorizon', 'canViewLogViewer', 'canDownloadLogs', 'canDeleteLogs', 'allowed'] as $method) {
+                $this->assertFalse(ObservabilityAccess::{$method}($inactive), $label.' '.$method);
+            }
+            $this->assertTrue(ObservabilityAccess::isDeactivated($inactive), $label);
+
+            // Super Admin nonaktif masih lolos gate lewat Gate::before; middleware-lah yang menolaknya.
+            $this->assertSame($label === 'Super Admin', Gate::forUser($inactive)->allows('viewLogViewer'), $label);
+        }
+    }
+
+    public function test_every_horizon_and_log_viewer_route_rejects_deactivated_sessions_before_authorizing(): void
+    {
+        $guarded = collect(app('router')->getRoutes()->getRoutes())
+            ->filter(fn ($route): bool => str_starts_with((string) $route->getName(), 'horizon.')
+                || str_starts_with((string) $route->getName(), 'log-viewer.'));
+
+        $this->assertGreaterThan(20, $guarded->count());
+
+        foreach ($guarded as $route) {
+            // Grup (web, horizon) diurai menjadi kelas middleware sesuai urutan jalannya.
+            $middleware = array_map(
+                static fn (mixed $name): string => is_string($name) ? explode(':', $name)[0] : $name::class,
+                app('router')->gatherRouteMiddleware($route),
+            );
+            $position = array_search(RejectDeactivatedObservabilitySession::class, $middleware, true);
+
+            $this->assertNotFalse($position, $route->getName());
+            $this->assertGreaterThan(array_search(StartSession::class, $middleware, true), $position, $route->getName());
+
+            $authorize = array_search(AuthorizeLogViewer::class, $middleware, true);
+            $authorize = $authorize === false ? array_search(HorizonAuthenticate::class, $middleware, true) : $authorize;
+
+            $this->assertNotFalse($authorize, $route->getName());
+            $this->assertLessThan($authorize, $position, $route->getName());
+        }
+    }
+
+    public function test_guests_and_active_accounts_pass_the_deactivation_check(): void
+    {
+        $this->assertFalse(ObservabilityAccess::isDeactivated(null));
+        $this->assertFalse(ObservabilityAccess::isDeactivated($this->makeUser('Super Admin')));
+
+        $deleted = $this->makeUser('Super Admin');
+        $deleted->delete();
+        $this->assertTrue(ObservabilityAccess::isDeactivated($deleted));
+        $this->assertFalse(ObservabilityAccess::allowed($deleted));
     }
 
     public function test_navigation_items_have_no_group(): void
