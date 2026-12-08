@@ -35,10 +35,10 @@
     },
     "require-dev": {
         "andyabih/laravel-to-uml": "^1.0",
-        "barryvdh/laravel-debugbar": "^4.3",
         "doctrine/dbal": "^4.2",
         "fakerphp/faker": "^1.23",
         "friendsofphp/php-cs-fixer": "^3.17",
+        "fruitcake/laravel-debugbar": "^4.4",
         "kitloong/laravel-migrations-generator": "^7.4",
         "laravel/pint": "^1.0",
         "laravel/sail": "^1.18",
