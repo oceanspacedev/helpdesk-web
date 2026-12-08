@@ -54,7 +54,6 @@ class AdminPanelProvider extends PanelProvider
             ->unsavedChangesAlerts()
             ->colors([
                 'primary' => Color::Orange,
-                'gray' => Color::Gray,
                 'danger' => Color::Rose,
                 'warning' => Color::Amber,
                 'success' => Color::Emerald,
