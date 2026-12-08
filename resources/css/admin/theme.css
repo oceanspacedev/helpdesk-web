@@ -4,10 +4,13 @@
 
 @layer components {
 
-    .whatsapp-login-icon,
-    .whatsapp-login-icon path {
-        fill: #25d366 !important;
-        color: #25d366 !important;
+    /* Ikon tombol "Atau masuk dengan" di halaman login, sama dengan aplikasi lain. */
+    .whatsapp-login-icon {
+        fill: #25d366;
+    }
+
+    .email-login-icon {
+        color: var(--primary-500);
     }
 
     #overlook-widget>div {
