@@ -20,6 +20,7 @@ use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Console\ServeCommand;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
@@ -150,6 +151,16 @@ class AppServiceProvider extends ServiceProvider
         Livewire::component('email-login', EmailLogin::class);
         Livewire::component('app.filament.livewire.personal-info', PersonalInfo::class);
         Livewire::component('app.filament.livewire.update-password', UpdatePassword::class);
+
+        if (PHP_OS_FAMILY === 'Windows' && $this->app->runningInConsole()) {
+            ServeCommand::$passthroughVariables = array_values(array_unique([
+                ...ServeCommand::$passthroughVariables,
+                'TEMP',
+                'TMP',
+                'TMPDIR',
+            ]));
+        }
+
         ObservabilityAccess::register();
         $this->registerAuthorization();
         $this->protectSystemRoles();
