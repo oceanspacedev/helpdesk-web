@@ -15,7 +15,7 @@ Helpdesk menyediakan tiga jalur penggunaan:
 - **Panel staf Filament** di `/admin` untuk operasional tiket.
 - **MCP opsional/legacy** di `/mcp/helpdesk` untuk klien atau gateway tepercaya; bukan alur utama pengguna.
 
-Bahasa utama aplikasi adalah Bahasa Indonesia (locale `id`) dan seluruh perhitungan waktu menggunakan zona waktu `Asia/Jakarta`.
+Bahasa utama aplikasi adalah Bahasa Indonesia (locale `id`) dan seluruh perhitungan waktu memakai zona waktu `Asia/Jakarta`.
 
 > [!IMPORTANT]
 > Form publik **tidak** memverifikasi kepemilikan nomor WhatsApp. Nomor berfungsi sebagai identitas pencocokan dan kontak, bukan bukti bahwa perangkat milik pemilik nomor. Ikatan browser (`helpdesk_reporter_bindings`) juga bukan bukti kepemilikan. Jangan membuka `/mcp/helpdesk` ke klien yang tidak tepercaya: endpoint itu memakai bearer token dan bukan pengganti form publik.
