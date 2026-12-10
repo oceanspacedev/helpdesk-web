@@ -1,8 +1,10 @@
 # Penjaga alur release: main hanya menerima pull request dari staging.
 #
-# Check ini dijadikan "required status check" pada proteksi branch main, sehingga PR dari branch lain
-# (feat/*, fix/*, hotfix langsung) tidak bisa di-merge ke main. Alurnya selalu: branch kerja -> staging
-# (diuji di staging) -> PR staging -> main (production). Sama seperti dnd-web.
+# Check ini mengikat setelah dijadikan "required status check" pada proteksi branch main; dengan itu PR dari
+# branch lain (feat/*, fix/*, hotfix langsung) tidak bisa di-merge ke main. Alurnya selalu: branch kerja ->
+# staging (diuji di staging) -> PR staging -> main (production).
+#
+# Berkas ini sama di dnd-web, gais-web, helpdesk-web, lms-web, dan ontime-web.
 name: PR ke main
 
 on:

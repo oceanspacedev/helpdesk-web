@@ -274,6 +274,8 @@ flowchart TB
 | `docs/mcp/README.md` | Kontrak dan operasional MCP |
 | `docs/integrations/` | Kontrak integrasi sistem eksternal dan API dashboard |
 | `screenshot/` | Screenshot UI untuk README ini (data demo fiktif, bukan data production) |
+| `.github/workflows/pr-to-main.yml` | Penjaga pull request `staging` ke `main` |
+| [`AGENTS.md`](AGENTS.md), `CLAUDE.md`, `.claude/skills`, `.agents/skills`, `.mcp.json` | Panduan, skill, dan konfigurasi MCP untuk agen AI, dibuat Laravel Boost dari `boost.json`; perbarui dengan `php artisan boost:update` |
 
 ### Desain basis data
 
