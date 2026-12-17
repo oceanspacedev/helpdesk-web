@@ -117,7 +117,7 @@ class UnitResource extends Resource
             ->filters([
                 Tables\Filters\TrashedFilter::make(),
             ])
-            ->actions([
+            ->recordActions([
                 Actions\ViewAction::make()
                     ->slideOver()
                     ->modalWidth(Width::Medium),
@@ -128,7 +128,7 @@ class UnitResource extends Resource
                 Actions\RestoreAction::make(),
                 Actions\ForceDeleteAction::make(),
             ])
-            ->bulkActions([
+            ->toolbarActions([
                 Actions\DeleteBulkAction::make(),
                 Actions\ForceDeleteBulkAction::make(),
                 Actions\RestoreBulkAction::make(),

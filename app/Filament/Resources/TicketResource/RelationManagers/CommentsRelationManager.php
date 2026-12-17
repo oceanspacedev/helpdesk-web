@@ -115,7 +115,7 @@ class CommentsRelationManager extends RelationManager
                         && ! $this->getOwnerRecord()->isExternal()
                         && (bool) auth()->user()?->can('create', Comment::class)
                         && (bool) auth()->user()?->can('view', $this->getOwnerRecord()))
-                    ->mutateFormDataUsing(function (array $data): array {
+                    ->mutateDataUsing(function (array $data): array {
                         $data['user_id'] = auth()->id();
 
                         return $data;
@@ -152,7 +152,7 @@ class CommentsRelationManager extends RelationManager
                         }
                     }),
             ])
-            ->actions([
+            ->recordActions([
                 NotificationAction::make('attachment')
                     ->label('Lampiran')
                     ->icon('heroicon-o-paper-clip')
@@ -182,6 +182,6 @@ class CommentsRelationManager extends RelationManager
                     ->authorize(fn (Comment $record): bool => ! $this->isReadOnly()
                         && (bool) auth()->user()?->can('delete', $record)),
             ])
-            ->bulkActions([]);
+            ->toolbarActions([]);
     }
 }

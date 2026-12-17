@@ -75,7 +75,7 @@ class ListTickets extends ListRecords
                 ->modalDescription('File XLSX mengikuti scope, pencarian, dan filter pada tab tiket yang sedang aktif.')
                 ->modalSubmitActionLabel('Unduh XLSX')
                 ->modalWidth('md')
-                ->form([
+                ->schema([
                     Forms\Components\Select::make('month')
                         ->label(__('Bulan'))
                         ->options([

@@ -40,11 +40,11 @@ class RolesRelationManager extends RelationManager
                 Actions\AttachAction::make()
                     ->visible(fn (): bool => self::canManageRoles()),
             ])
-            ->actions([
+            ->recordActions([
                 Actions\DetachAction::make()
                     ->visible(fn (): bool => self::canManageRoles()),
             ])
-            ->bulkActions([
+            ->toolbarActions([
                 Actions\DetachBulkAction::make()
                     ->visible(fn (): bool => self::canManageRoles()),
             ]);

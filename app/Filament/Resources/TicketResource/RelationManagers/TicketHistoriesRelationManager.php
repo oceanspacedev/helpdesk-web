@@ -32,9 +32,9 @@ class TicketHistoriesRelationManager extends RelationManager
             ])
             ->headerActions([
             ])
-            ->actions([
+            ->recordActions([
             ])
-            ->bulkActions([
+            ->toolbarActions([
             ])
             ->defaultSort('created_at', 'desc');
     }

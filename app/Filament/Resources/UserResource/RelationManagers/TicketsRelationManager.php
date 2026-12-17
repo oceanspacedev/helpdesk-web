@@ -65,11 +65,11 @@ class TicketsRelationManager extends RelationManager
             ])
             ->headerActions([
             ])
-            ->actions([
+            ->recordActions([
                 Actions\ViewAction::make()
                     ->url(fn (Ticket $record): string => route('filament.admin.resources.tickets.view', $record)),
             ])
-            ->bulkActions([
+            ->toolbarActions([
             ]);
     }
 }

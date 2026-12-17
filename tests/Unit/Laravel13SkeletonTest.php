@@ -4,7 +4,7 @@ namespace Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 
-class Laravel12SkeletonTest extends TestCase
+class Laravel13SkeletonTest extends TestCase
 {
     public function test_project_uses_laravel_13_entrypoints_and_env_names(): void
     {
@@ -37,5 +37,8 @@ class Laravel12SkeletonTest extends TestCase
         $this->assertStringNotContainsString('BROADCAST_DRIVER', $phpunit);
         $this->assertStringNotContainsString('BadgeColumn', (string) file_get_contents($root.'/app/Filament/Resources/TicketResource.php'));
         $this->assertStringNotContainsString('enableDownload()', (string) file_get_contents($root.'/app/Filament/Resources/TicketResource.php'));
+        $filamentConfig = (string) file_get_contents($root.'/config/filament.php');
+        $this->assertStringNotContainsString('MirrorConfigToSubpackages', $filamentConfig);
+        $this->assertStringNotContainsString('JeffGreco13\\FilamentBreezy\\Http\\Livewire\\Auth\\Login', $filamentConfig);
     }
 }

@@ -621,13 +621,13 @@ class TicketResource extends Resource
                     ->searchable(),
                 Tables\Filters\TrashedFilter::make(),
             ])
-            ->actions([
+            ->recordActions([
                 Actions\ViewAction::make(),
                 Actions\EditAction::make()
                     ->hidden(fn (Ticket $record): bool => $record->isExternal()),
                 Actions\ForceDeleteAction::make(),
             ])
-            ->bulkActions([
+            ->toolbarActions([
                 Actions\DeleteBulkAction::make(),
                 Actions\ForceDeleteBulkAction::make(),
                 Actions\RestoreBulkAction::make(),

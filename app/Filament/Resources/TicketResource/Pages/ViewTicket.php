@@ -151,7 +151,7 @@ class ViewTicket extends ViewRecord
             ->label('Ubah kategori')
             ->color('gray')
             ->authorize('process')
-            ->form([
+            ->schema([
                 Forms\Components\Select::make('problem_category_id')
                     ->label('Kategori')
                     ->options(fn (): array => ProblemCategory::query()
@@ -181,7 +181,7 @@ class ViewTicket extends ViewRecord
             ->label('Pindah unit')
             ->color('gray')
             ->authorize('process')
-            ->form([
+            ->schema([
                 Forms\Components\Select::make('unit_id')
                     ->label('Unit tujuan')
                     // Unit berintegrasi hanya menerima tiket lewat form

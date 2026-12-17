@@ -325,7 +325,7 @@ class UserResource extends Resource
             ->persistFiltersInSession()
             ->persistSearchInSession()
             ->persistSortInSession()
-            ->actions([
+            ->recordActions([
                 // Siapa yang boleh dan siapa yang bisa dimasuki diatur
                 // User::canImpersonate() dan canBeImpersonated(), sama dengan
                 // aksi di halaman Edit.
@@ -341,7 +341,7 @@ class UserResource extends Resource
                 Actions\ViewAction::make(),
                 Actions\EditAction::make(),
             ])
-            ->bulkActions([
+            ->toolbarActions([
                 // Aksi massal memeriksa tiap baris dengan UserPolicy, supaya
                 // akun Super Admin ikut terlindungi seperti di halaman Edit.
                 Actions\DeleteBulkAction::make()

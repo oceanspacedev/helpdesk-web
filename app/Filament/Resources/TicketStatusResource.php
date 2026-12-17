@@ -70,7 +70,7 @@ class TicketStatusResource extends Resource
                     ->sortable(),
             ])
             ->filters([])
-            ->actions([
+            ->recordActions([
                 Actions\ViewAction::make()
                     ->slideOver()
                     ->modalWidth(Width::Medium),
@@ -78,7 +78,7 @@ class TicketStatusResource extends Resource
                     ->slideOver()
                     ->modalWidth(Width::Medium),
             ])
-            ->bulkActions([]);
+            ->toolbarActions([]);
     }
 
     public static function getPages(): array
