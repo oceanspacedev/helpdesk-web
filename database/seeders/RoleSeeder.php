@@ -35,7 +35,6 @@ class RoleSeeder extends Seeder
             'ViewAny:TicketStatus', 'View:TicketStatus',
             'ViewAny:Unit', 'View:Unit',
             'ViewAny:User', 'View:User',
-            'View:SlaPerformanceWidget', 'View:SlaPerformanceChart', 'View:SlaLevelChart',
             'ViewAny:UnitSla', 'View:UnitSla',
             'ViewAny:Comment', 'View:Comment', 'Create:Comment', 'Update:Comment', 'Delete:Comment',
         ];

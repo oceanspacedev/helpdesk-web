@@ -95,11 +95,11 @@ class ProblemCategoryResource extends Resource
                     ->hidden(fn (): bool => ! auth()->user()?->hasGlobalTicketAccess()),
                 Tables\Filters\TrashedFilter::make(),
             ])
-            ->actions([
+            ->recordActions([
                 Actions\ViewAction::make(),
                 Actions\EditAction::make(),
             ])
-            ->bulkActions([
+            ->toolbarActions([
                 Actions\DeleteBulkAction::make(),
                 Actions\ForceDeleteBulkAction::make(),
                 Actions\RestoreBulkAction::make(),

@@ -138,7 +138,7 @@ class IntegrationResource extends Resource
                     ->toggleable(),
             ])
             ->defaultSort('name')
-            ->actions([
+            ->recordActions([
                 Actions\Action::make('testConnection')
                     ->label('Tes koneksi')
                     ->icon('heroicon-o-signal')

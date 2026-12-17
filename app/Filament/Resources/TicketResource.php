@@ -35,6 +35,24 @@ use Illuminate\Support\HtmlString;
 
 class TicketResource extends Resource
 {
+    public const ATTACHMENT_MIME_TYPES = [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'text/plain',
+        'text/csv',
+        'application/zip',
+        'application/x-zip-compressed',
+        'application/vnd.rar',
+        'application/x-rar-compressed',
+        'image/jpeg',
+        'image/png',
+    ];
+
     protected static ?string $model = Ticket::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-ticket';
@@ -187,23 +205,7 @@ class TicketResource extends Resource
                         ->disk('public')
                         ->directory('ticket-supporting/'.date('m-y'))
                         ->visibility('public')
-                        ->acceptedFileTypes([
-                            'application/pdf',
-                            'application/msword',
-                            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                            'application/vnd.ms-excel',
-                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                            'application/vnd.ms-powerpoint',
-                            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-                            'text/plain',
-                            'text/csv',
-                            'application/zip',
-                            'application/x-zip-compressed',
-                            'application/vnd.rar',
-                            'application/x-rar-compressed',
-                            'image/jpeg',
-                            'image/png',
-                        ])
+                        ->acceptedFileTypes(self::ATTACHMENT_MIME_TYPES)
                         ->maxFiles(5)
                         ->downloadable()
                         ->rules([
@@ -261,7 +263,7 @@ class TicketResource extends Resource
                         ->hidden(
                             fn () => ! auth()
                                 ->user()
-                                ->hasAnyRole(['Super Admin', 'Master Admin']),
+                                ->hasGlobalTicketAccess(),
                         ),
 
                     Forms\Components\Placeholder::make('owner')
@@ -603,7 +605,7 @@ class TicketResource extends Resource
                     ->hidden(
                         fn () => ! auth()
                             ->user()
-                            ->hasAnyRole(['Super Admin', 'Master Admin']),
+                            ->hasGlobalTicketAccess(),
                     ),
                 Tables\Filters\SelectFilter::make('ticket_statuses_id')
                     ->label(__('Status'))
@@ -619,13 +621,13 @@ class TicketResource extends Resource
                     ->searchable(),
                 Tables\Filters\TrashedFilter::make(),
             ])
-            ->actions([
+            ->recordActions([
                 Actions\ViewAction::make(),
                 Actions\EditAction::make()
                     ->hidden(fn (Ticket $record): bool => $record->isExternal()),
                 Actions\ForceDeleteAction::make(),
             ])
-            ->bulkActions([
+            ->toolbarActions([
                 Actions\DeleteBulkAction::make(),
                 Actions\ForceDeleteBulkAction::make(),
                 Actions\RestoreBulkAction::make(),

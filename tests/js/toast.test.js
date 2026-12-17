@@ -1,13 +1,20 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+// Uji store toast (resources/js/support/toast.js): `npm run test:js`.
+import assert from 'node:assert/strict';
+import { afterEach, describe, test } from 'node:test';
 import { useToast } from '../../resources/js/support/toast.js';
 
 const toast = useToast();
 
-afterEach(() => {
-    toast.clear();
-});
+// Ambil hanya kunci yang diuji; atribut lain (paused, remainingMs, dst.) tidak dibandingkan.
+function pick(item, keys) {
+    return Object.fromEntries(keys.map((key) => [key, item[key]]));
+}
 
 describe('toast store', () => {
+    afterEach(() => {
+        toast.clear();
+    });
+
     test('menambahkan notifikasi success dan danger dengan atribut lengkap', () => {
         const id = toast.success({
             title: 'Laporan terkirim',
@@ -17,27 +24,28 @@ describe('toast store', () => {
             duration: 0,
         });
 
-        expect(toast.toasts).toHaveLength(1);
-        expect(toast.toasts[0]).toMatchObject({
+        const expected = {
             id,
             color: 'success',
             title: 'Laporan terkirim',
             description: 'Diteruskan ke unit BUSDEV',
             actionLabel: 'Lacak progres',
             actionUrl: 'https://od.test/track/DOK-1',
-        });
+        };
+        assert.equal(toast.toasts.length, 1);
+        assert.deepEqual(pick(toast.toasts[0], Object.keys(expected)), expected);
 
         toast.danger({ title: 'Gagal mengirim', duration: 0 });
-        expect(toast.toasts).toHaveLength(2);
-        expect(toast.toasts[1].color).toBe('danger');
+        assert.equal(toast.toasts.length, 2);
+        assert.equal(toast.toasts[1].color, 'danger');
     });
 
     test('deduplikasi mengganti toast lama dengan dedupeKey yang sama', () => {
         toast.success({ dedupeKey: 'ticket:1', title: 'Pertama', duration: 0 });
         toast.success({ dedupeKey: 'ticket:1', title: 'Diperbarui', duration: 0 });
 
-        expect(toast.toasts).toHaveLength(1);
-        expect(toast.toasts[0].title).toBe('Diperbarui');
+        assert.equal(toast.toasts.length, 1);
+        assert.equal(toast.toasts[0].title, 'Diperbarui');
     });
 
     test('membatasi tumpukan maksimal 3 toast dan mendukung dismiss', () => {
@@ -46,25 +54,26 @@ describe('toast store', () => {
         toast.info({ title: 'Tiga', duration: 0 });
         toast.info({ title: 'Empat', duration: 0 });
 
-        expect(toast.toasts.map((item) => item.title)).toEqual(['Dua', 'Tiga', 'Empat']);
-        expect(toast.toasts.some((item) => item.id === firstId)).toBe(false);
+        assert.deepEqual(toast.toasts.map((item) => item.title), ['Dua', 'Tiga', 'Empat']);
+        assert.equal(toast.toasts.some((item) => item.id === firstId), false);
 
         toast.dismiss(secondId);
-        expect(toast.toasts.map((item) => item.title)).toEqual(['Tiga', 'Empat']);
+        assert.deepEqual(toast.toasts.map((item) => item.title), ['Tiga', 'Empat']);
     });
 
     test('pause dan resume menjaga sisa waktu tanpa menutup toast sebelum waktunya', async () => {
         const id = toast.success({ title: 'Sementara', duration: 500 });
-        expect(toast.toasts[0].paused).toBe(false);
+        assert.equal(toast.toasts[0].paused, false);
 
         toast.pause(id);
-        expect(toast.toasts[0].paused).toBe(true);
-        expect(toast.toasts[0].remainingMs).toBeGreaterThanOrEqual(400);
+        assert.equal(toast.toasts[0].paused, true);
+        const { remainingMs } = toast.toasts[0];
+        assert.ok(remainingMs >= 400, `remainingMs ${remainingMs} < 400`);
 
         await new Promise((resolve) => setTimeout(resolve, 60));
-        expect(toast.toasts).toHaveLength(1);
+        assert.equal(toast.toasts.length, 1);
 
         toast.resume(id);
-        expect(toast.toasts[0].paused).toBe(false);
+        assert.equal(toast.toasts[0].paused, false);
     });
 });

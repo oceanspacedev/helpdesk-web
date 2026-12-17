@@ -15,7 +15,7 @@ Helpdesk menyediakan tiga jalur penggunaan:
 - **Panel staf Filament** di `/admin` untuk operasional tiket.
 - **MCP opsional/legacy** di `/mcp/helpdesk` untuk klien atau gateway tepercaya; bukan alur utama pengguna.
 
-Bahasa utama aplikasi adalah Bahasa Indonesia (locale `id`) dan seluruh perhitungan waktu menggunakan zona waktu `Asia/Jakarta`.
+Bahasa utama aplikasi adalah Bahasa Indonesia (locale `id`) dan seluruh perhitungan waktu memakai zona waktu `Asia/Jakarta`.
 
 > [!IMPORTANT]
 > Form publik **tidak** memverifikasi kepemilikan nomor WhatsApp. Nomor berfungsi sebagai identitas pencocokan dan kontak, bukan bukti bahwa perangkat milik pemilik nomor. Ikatan browser (`helpdesk_reporter_bindings`) juga bukan bukti kepemilikan. Jangan membuka `/mcp/helpdesk` ke klien yang tidak tepercaya: endpoint itu memakai bearer token dan bukan pengganti form publik.
@@ -47,19 +47,21 @@ Helpdesk menyatukan pengajuan tiket oleh pelapor dan penanganan tiket oleh staf 
 
 - Form pengajuan tiket publik di `/` dan `/lapor` (pengalaman yang sama).
 - Identitas pelapor berbasis nomor WhatsApp kanonik (`users.phone_normalized`) dan ikatan perangkat.
-- Panel staf Filament di `/admin`: tiket, unit, kategori masalah, status, entitas bisnis, pengguna, SLA unit, dan pengaturan MCP.
+- Panel staf Filament di `/admin`: tiket, unit, kategori masalah, status, entitas bisnis, pengguna, SLA unit, integrasi sistem eksternal, dan pengaturan MCP.
 - Prioritas tiket, komentar, lampiran, dan riwayat tiket.
 - Role `Super Admin`, `Admin Unit`, `Staff Unit`, `Master Admin`, dan `User`.
 - Login panel dengan email/kata sandi, OTP WhatsApp di `/phone-login`, dan kode OTP atau magic link email di `/email-login`.
 - Peringatan SLA terjadwal (`sla:check-warnings` setiap 15 menit).
 - Integrasi MCP opsional di `/mcp/helpdesk` (intake) dan `/mcp/helpdesk/staff` (perintah alur staf).
+- Integrasi sistem eksternal per unit: form dan proses tiket unit berintegrasi dimiliki sistem tujuan, dikelola di **Pengaturan → Integrasi** dan dipantau lewat daftar tiket eksternal (`/admin/tiket-eksternal`). Kontrak: [`docs/integrations/README.md`](docs/integrations/README.md).
+- Feed tiket read-only untuk dashboard luar di `/api/dashboard/tickets` beserta stream `/api/dashboard/tickets/stream`. Kontrak: [`docs/integrations/dashboard-api.md`](docs/integrations/dashboard-api.md).
 
 ### Di luar scope implementasi saat ini
 
 - Aplikasi mobile terpisah; pelapor memakai form Inertia di repositori ini, staf memakai panel Filament.
-- Registrasi mandiri di panel dan reset password panel. Keduanya dinonaktifkan; akun staf dibuat oleh administrator atau dari data Talenta.
+- Registrasi mandiri di panel dan reset password panel. Keduanya dinonaktifkan; akun baru terbentuk lewat administrator, sinkron Talenta, form publik, atau `/phone-login` setelah OTP WhatsApp terverifikasi.
 - Login Google (Socialite). Sudah dicabut dan diganti login email lewat kode OTP atau magic link.
-- Produk REST API domain. `routes/api.php` hanya mengekspos `GET /api/user` untuk user terautentikasi Sanctum.
+- Produk REST API domain untuk klien umum. `routes/api.php` hanya berisi `GET /api/user` (Sanctum), webhook integrasi sistem eksternal (`POST /api/integrations/{integration}/events`), dan feed dashboard read-only (`GET /api/dashboard/tickets`, `/summary`, `/{ticket}`, `/stream`).
 - Pipeline CI/CD, image container, atau orkestrasi Compose di repositori ini.
 
 ## Fitur utama
@@ -100,12 +102,20 @@ Hak akses panel ditentukan permission Filament Shield pada masing-masing role, l
 | Anggota divisi (role apa pun) | Menerima notifikasi dan memproses tiket yang masuk ke divisinya. |
 | `Admin Unit` | Seperti anggota divisi, plus kelola kategori, entitas bisnis, hapus tiket, dan tampilan SLA pada unitnya. |
 | `Staff Unit` | Sama dengan anggota divisi; dipertahankan untuk data lama. |
-| `User` | Permission pelapor (lihat/buat tiket dan komentar). Role di-seed, tetapi akun contoh `user@cs.com` **tidak** di-assign role ini. |
+| `User` | Permission pelapor (lihat/buat tiket dan komentar). Setiap akun baru mendapat role ini saat dibuat, dari jalur mana pun (form panel, impor Talenta, form publik, OTP, MCP, seeder). |
 | Pelapor form publik | Tidak memakai panel. Akun minimal berbasis nomor telepon; `tickets.owner_id` menghubungkan tiket ke pelapor. |
 
 Hanya user aktif yang dapat masuk panel. `User::canAccessPanel()` cukup memeriksa `is_active`, setara dnd-web dan gais-web: login lewat kata sandi, OTP WhatsApp, atau email semuanya membuka panel. Verifikasi email (`email_verified_at` + `email_verified_via`) hanya menentukan apakah user menerima notifikasi email.
 
-`Super Admin` dan `Master Admin` memiliki akses tiket global (`hasGlobalTicketAccess()`). Selain itu, **setiap anggota aktif sebuah divisi adalah penindak** tiket yang masuk ke divisi itu (`user_entities`): ikut di-blast saat tiket baru masuk dan boleh memproses selama belum ada PIC. Divisi asal (`users.unit_id`) selalu ikut menjadi keanggotaan.
+`Super Admin` dan `Master Admin` memiliki akses tiket global (`hasGlobalTicketAccess()`). Selain itu, **setiap anggota aktif sebuah divisi adalah penindak** tiket yang masuk ke divisi itu (`user_entities`): ikut di-blast saat tiket baru masuk dan boleh memproses selama belum ada PIC. Divisi asal (`users.unit_id`) selalu ikut menjadi keanggotaan. Bila kategori tiket punya PIC default yang masih berwenang, notifikasi tiket baru hanya dikirim ke para PIC itu, bukan ke seluruh anggota divisi.
+
+Role dan permission-nya hanya diatur `Super Admin`: membuat, mengubah, dan menghapus role tidak bisa diberikan lewat permission, karena siapa pun yang bisa mengubah role bisa mencentang permission apa saja untuk role-nya sendiri. `ViewAny:Role` dan `View:Role` hanya membuka daftar role. Lima role di atas dipakai langsung oleh aplikasi lewat namanya, jadi tidak bisa dihapus atau diganti namanya; permission-nya tetap bisa diubah.
+
+`Super Admin` lolos pemeriksaan permission lewat `Gate::before`, dan role-nya juga harus memegang semua baris permission supaya halaman Peran menampilkan keadaan sebenarnya. `php artisan permissions:sync-super-role` membuat permission yang dikenal aplikasi (katalog Shield) dan memasangnya ke `Super Admin` tanpa melepas apa pun, tanpa menyentuh role lain, dan tanpa membuat policy. Perintah ini aman diulang; jalankan setiap deploy setelah `migrate`. Jangan menjalankan `shield:generate` dengan opsi policy di server: `UserPolicy` dan `RolePolicy` diubah dengan tangan.
+
+Horizon dan Log Viewer hanya untuk akun aktif dengan jangkauan data penuh yang memegang permission `View:Horizon` / `View:LogViewer`; unduh dan hapus log butuh `Download:LogViewer` / `Delete:LogViewer`. Sesi akun yang sudah dinonaktifkan atau dihapus ditolak di kedua halaman. Jangkauan data penuh di helpdesk berarti akses tiket global (`hasGlobalTicketAccess()`); secara default hanya `Super Admin` yang memegang keempat permission itu, `Master Admin` tidak. Tautannya ada di kaki sidebar panel, bukan di grup navigasi. `Super Admin` tetap lolos gate Log Viewer lewat `Gate::before`, jadi mencabut permission dari role itu hanya menutup Horizon dan tautannya.
+
+Aksi **Masuk sebagai** di tabel User dan di halaman Edit user hanya untuk akun yang memegang permission `Impersonate:User`; secara default hanya `Super Admin`. Akun yang bisa dimasuki harus memenuhi semua syarat berikut: (1) bukan `Super Admin`; (2) aktif, jadi bisa membuka panel; (3) jangkauan datanya berada di dalam jangkauan pelaku: pelaku tanpa akses tiket global hanya bisa memasuki akun tanpa akses global yang punya minimal satu divisi, yang semua divisinya juga ia tangani, dan yang tidak bisa melihat tiket atau pengajuan eksternal di luar jangkauan pelaku (misalnya tiket yang dikirim akun itu ke divisi lain, termasuk yang sudah dihapus); akun `Admin Unit` hanya bisa dimasuki sesama `Admin Unit`; (4) semua permission akun itu, lewat role maupun langsung, juga dimiliki pelaku (`Super Admin` memegang semua hak, jadi syarat ini tidak diperiksa baginya). Setiap mulai dan akhir sesi dicatat di log aplikasi beserta ID pelaku, ID akun yang dimasuki, dan alamat IP. Semua tindakan selama sesi itu tercatat atas nama akun yang dimasuki. Kembali ke akun sendiri ditolak dan sesi diakhiri bila akun pelaku sudah dihapus, dinonaktifkan, atau kehilangan permission `Impersonate:User`.
 
 ### Akun uji development
 
@@ -116,11 +126,13 @@ Kredensial berikut hanya dibuat oleh `php artisan db:seed` / `migrate --seed`. J
 | Super Admin | `superadmin@cs.com` | `Super Admin` | `password` |
 | Admin Unit | `adminunit@cs.com` | `Admin Unit` (unit id 1) | `password` |
 | Staff Unit | `staffunit@cs.com` | `Staff Unit` (unit id 1) | `password` |
-| User | `user@cs.com` | *tidak di-assign* | `password` |
+| User | `user@cs.com` | `User` (otomatis saat akun dibuat) | `password` |
 
 Role `Master Admin` di-seed tanpa akun contoh. Unit seed: `BUSDEV` dan `IT`.
 
 <img src="screenshot/admin-dashboard.png" width="100%" alt="Dasbor panel staf sebagai Super Admin: pencapaian SLA, tiket overdue, ringkasan master data, dan grafik status tiket" />
+
+Screenshot panel di README ini diambil 3 November 2026, sebelum tautan Horizon dan Log Viewer dipindah dari grup Observability ke kaki sidebar dan sebelum menu Integrasi ditambahkan.
 
 ## Cara kerja aplikasi
 
@@ -196,7 +208,7 @@ PIC yang ditunjuk setelah tiket dibuat ikut diberi tahu: mengganti penanggung ja
 ### 3. Login staf
 
 - Email dan kata sandi di `/admin/login`.
-- OTP WhatsApp di `/phone-login` (membutuhkan gateway `WAG_URL` / `WAG_TOKEN`). Registrasi akun baru dari alur OTP hanya untuk karyawan yang cocok di berkas Talenta; pelapor publik tidak memakai halaman ini.
+- OTP WhatsApp di `/phone-login` (membutuhkan gateway `WAG_URL` / `WAG_TOKEN`). Setelah OTP terverifikasi, nomor yang sudah punya akun aktif langsung masuk; nomor yang cocok dengan karyawan di berkas Talenta dibuatkan akun dari data Talenta; nomor lain diminta mengisi nama lalu dibuatkan akun phone-only dengan role `User`.
 - Email di `/email-login`: satu email berisi kode 6 digit dan magic link. Hanya untuk akun aktif yang sudah memakai alamat itu; login email tidak membuat akun baru.
 
 Perilaku login email, mengikuti dnd-web dan gais-web:
@@ -206,7 +218,7 @@ Perilaku login email, mengikuti dnd-web dan gais-web:
 - Membuka URL magic link tidak langsung login. Token ditukar lewat `wire:init` setelah halaman tampil di browser, agar pemindai link di email tidak menghabiskannya.
 - Respons langkah pertama sama untuk email terdaftar, tidak terdaftar, akun nonaktif, atau akun terhapus, jadi status akun tidak bocor. Email hanya dikirim ke satu-satunya akun aktif pemilik alamat itu.
 - Batas permintaan: kirim kode 3 kali per 5 menit dan 10 kali per jam per email, serta 20 kali per menit per IP; verifikasi kode 15 kali per 5 menit per email dan 20 kali per menit per IP; magic link 20 kali per menit per IP.
-- Login email yang berhasil membuktikan kepemilikan alamat, jadi email ditandai terverifikasi (`email_verified_via = email_link`) bila belum punya sumber verifikasi tepercaya (`admin`, `talenta`, `email_link`). Akibatnya notifikasi email ikut aktif; akses panel tidak bergantung pada tanda ini.
+- Login email yang berhasil membuktikan kepemilikan alamat, jadi email ditandai terverifikasi (`email_verified_via = email_link`) bila belum punya sumber verifikasi tepercaya (`admin`, `talenta`, `email_link`, serta `socialite` dari login Google lama). Akibatnya notifikasi email ikut aktif; akses panel tidak bergantung pada tanda ini.
 - Email dikirim langsung, tidak lewat antrean, agar kegagalan SMTP langsung tampil di halaman login.
 
 Reset password dan halaman profil default Filament dimatikan. Staf mengubah data pribadi lewat My Profile Breezy yang didaftarkan panel.
@@ -241,30 +253,33 @@ flowchart TB
 
 | Lokasi | Tanggung jawab |
 |---|---|
-| `app/Filament/Resources` | CRUD tiket, unit, kategori, status, user, entitas bisnis, SLA |
+| `app/Filament/Resources` | CRUD tiket, unit, kategori, status, user, entitas bisnis, SLA, integrasi; daftar tiket eksternal (hanya baca) |
 | `app/Filament/Pages` | Dashboard, My Profile, Pengaturan MCP |
 | `app/Filament/Widgets` | Grafik status tiket dan SLA |
 | `app/Filament/Auth` | Halaman login OTP WhatsApp dan email |
-| `app/Http/Controllers` | Form publik |
+| `app/Http/Controllers` | Form publik; `Api/` berisi webhook integrasi dan feed dashboard |
 | `app/Mcp` | Server dan alat MCP intake/staf |
 | `app/Models` | Model dan relasi Eloquent |
 | `app/Policies` | Authorization panel |
-| `app/Services` | Identitas pelapor, pembuatan tiket, workflow, OTP, WhatsApp, Talenta |
-| `app/Console/Commands` | `sla:check-warnings` |
+| `app/Services` | Identitas pelapor, pembuatan tiket, workflow, OTP, WhatsApp, Talenta, integrasi sistem eksternal |
+| `app/Console/Commands` | SLA, sinkron Talenta, permission, audit rilis, lampiran komentar, dan integrasi (delapan command) |
 | `database/migrations` | Evolusi schema |
 | `database/seeders` | Data awal development |
 | `routes/web.php` | Form publik, phone-login, email-login |
 | `routes/ai.php` | Endpoint MCP HTTP |
-| `routes/console.php` | Jadwal SLA |
-| `routes/api.php` | `GET /api/user` (Sanctum) |
+| `routes/console.php` | Jadwal SLA, cek integrasi, snapshot Horizon, dan pemangkasan log exception |
+| `routes/api.php` | `GET /api/user` (Sanctum), webhook integrasi, feed dashboard read-only |
 | `resources/js/pages/PublicTickets` | Halaman Inertia form publik |
-| `tests` | Unit dan feature test |
+| `tests` | Unit dan feature test (PHPUnit) serta `tests/js` (`npm run test:js`) |
 | `docs/mcp/README.md` | Kontrak dan operasional MCP |
+| `docs/integrations/` | Kontrak integrasi sistem eksternal dan API dashboard |
 | `screenshot/` | Screenshot UI untuk README ini (data demo fiktif, bukan data production) |
+| `.github/workflows/pr-to-main.yml` | Penjaga pull request `staging` ke `main` |
+| [`AGENTS.md`](AGENTS.md), `CLAUDE.md`, `.claude/skills`, `.agents/skills`, `.mcp.json` | Panduan, skill, dan konfigurasi MCP untuk agen AI, dibuat Laravel Boost dari `boost.json`; perbarui dengan `php artisan boost:update` |
 
 ### Desain basis data
 
-Tabel domain utama. Tabel framework dan paket (permission, notifikasi, antrean, sesi), tabel MCP (`helpdesk_mcp_settings`, `mcp_ticket_creation_requests`, `helpdesk_identity_assertion_uses`), dan tabel lama `socialite_users` tidak digambar.
+Tabel domain utama. Tabel framework dan paket (permission, notifikasi, `failed_jobs`, token Sanctum, log exception), tabel integrasi sistem eksternal (`integrations`, `integration_events`, `external_submissions`), tabel MCP (`helpdesk_mcp_settings`, `mcp_ticket_creation_requests`, `helpdesk_identity_assertion_uses`), dan tabel lama `socialite_users` tidak digambar. Repositori ini tidak punya migration untuk tabel sesi atau antrean `jobs`.
 
 ```mermaid
 erDiagram
@@ -494,18 +509,19 @@ classDiagram
 
 | Komponen | Teknologi |
 |---|---|
-| Backend | PHP `^8.3`, Laravel 13 |
-| Admin UI | Filament 5, Livewire 4, Mekaya Theme |
+| Backend | PHP 8.3+ (`^8.3`), Laravel 13 |
+| Admin UI | Filament 5, Livewire 4, Mekaya Theme (`kungfufafa/mekaya-theme`) |
+| Plugin panel | Filament Shield, Breezy, Exceptions, Impersonate, Overlook, Apex Charts, Filament Excel |
 | Form publik | Inertia.js 3, Vue 3 |
-| Frontend build | Vite 8, Tailwind CSS 4, Axios |
+| Frontend build | Vite 8, Tailwind CSS 4 |
 | Database | MySQL (default `.env.example`); SQLite in-memory untuk test |
-| Filesystem | Disk Laravel `local` / `public`; disk `s3` opsional |
+| Filesystem | Disk Laravel `local` / `public` / `private` (lampiran komentar); disk `s3` opsional |
 | Auth panel | Filament login, Breezy profile, OTP WhatsApp, OTP / magic link email |
-| Authorization | Filament Shield / Spatie Permission |
+| Authorization | Filament Shield 4, Spatie Permission 8 |
 | MCP | Laravel MCP (`/mcp/helpdesk`, stdio `helpdesk`) |
 | Notifikasi | Mail + WhatsApp gateway (`WAG_URL`, `WAG_TOKEN`) |
 | Queue | Laravel Horizon 5 (`php artisan horizon`, `QUEUE_CONNECTION=redis`) |
-| Logs | [opcodesio/log-viewer](https://github.com/opcodesio/log-viewer) di `/log-viewer` |
+| Observability | Horizon di `/horizon`, [opcodesio/log-viewer](https://github.com/opcodesio/log-viewer) di `/log-viewer` |
 | Test | PHPUnit 12 / `php artisan test` |
 | Formatter | Laravel Pint |
 
@@ -514,11 +530,11 @@ classDiagram
 ### Prasyarat
 
 - Git.
-- PHP 8.2 atau lebih baru.
+- PHP 8.3 atau lebih baru (`composer.json` menulis `^8.3`).
 - Composer 2.
 - Node.js 20.19+ atau 22.12+ (Vite 8).
 - MySQL 8+ (atau MariaDB yang kompatibel) untuk development sesuai `.env.example`.
-- Extension PHP yang biasa dipakai Laravel/Filament, termasuk `curl`, `fileinfo`, `gd`, `intl`, `mbstring`, `openssl`, `pdo_mysql`, dan `xml`.
+- Extension PHP: `curl`, `dom`, `fileinfo`, `gd`, `iconv`, `intl`, `mbstring`, `openssl`, `pcntl`, `pdo_mysql`, `posix`, `simplexml`, `xml`, `xmlreader`, `xmlwriter`, `zip`, dan `zlib`. `pcntl` dan `posix` diminta Laravel Horizon, `redis` (phpredis) dibutuhkan untuk koneksi Redis, dan `pdo_sqlite` untuk menjalankan test.
 
 Gateway WhatsApp, SMTP, S3, dan Redis bersifat opsional untuk menjalankan form publik dan panel dasar. OTP login dan notifikasi WhatsApp membutuhkan `WAG_URL` serta `WAG_TOKEN`. Login email membutuhkan mailer yang benar-benar mengirim, misalnya SMTP.
 
@@ -577,6 +593,61 @@ php artisan storage:link
 
 Seeder membuat data contoh lokal (role, unit, prioritas, status, tiket contoh, dan akun di tabel di atas). Seeder tidak untuk dijalankan berulang atau di production.
 
+### Header untuk lampiran publik
+
+Web server melayani `/storage/` lewat symlink `public/storage` ke `storage/app/public`. Pada Apache 2.4, aktifkan `mod_headers` dan izinkan direktif `Header` di `public/.htaccess` (`AllowOverride FileInfo` atau izin yang setara). Aturan ini menambahkan kebijakan `sandbox` di samping CSP yang sudah ada. [Konfigurasi Apache](public/.htaccess)
+
+Untuk Nginx, periksa konfigurasi efektif dengan `nginx -T`. Tempatkan kedua `map` berikut di konteks `http`.
+
+```nginx
+map $uri $helpdesk_storage_policy {
+    default     "";
+    ~^/storage/ sandbox;
+}
+map $helpdesk_storage_policy $helpdesk_storage_nosniff {
+    default "";
+    sandbox nosniff;
+}
+```
+
+Letakkan `set` di awal blok `server` helpdesk agar pemilihan header memakai path yang sudah dinormalisasi sebelum rewrite ke `index.php`. Pasang `add_header` bersama header lain yang berlaku pada host tersebut.
+
+```nginx
+set $helpdesk_response_policy $helpdesk_storage_policy;
+add_header Content-Security-Policy $helpdesk_response_policy always;
+add_header X-Content-Type-Options $helpdesk_storage_nosniff always;
+```
+
+Pertahankan header yang diwarisi dari blok induk. Pada konfigurasi dengan pewarisan bawaan, blok `location` yang memiliki `add_header` sendiri perlu memuat kedua header ini juga bila melayani lampiran atau respons error-nya. Bila `nosniff` sudah berlaku untuk semua respons, cukup gunakan deklarasi yang ada. Jalankan `nginx -t` sebelum reload. [Pewarisan header Nginx](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header)
+
+Setelah pemasangan, jalankan `curl -sSI` pada URL HTTPS lampiran yang sudah ada. Pastikan statusnya 200 dengan `X-Content-Type-Options: nosniff` dan `Content-Security-Policy: sandbox`. Ulangi untuk file yang tidak ada di `/storage/` (404), lalu periksa halaman login sebagai kontrol bahwa CSP `sandbox` hanya berlaku pada lampiran.
+
+### Audit lampiran komentar di produksi
+
+Jalankan dari direktori utama rilis helpdesk yang aktif. Perintah read-only ini mencetak path file biasa yang cocok di semua subdirektori, termasuk nama dengan ekstensi huruf besar atau campuran.
+
+```sh
+find -H storage/app/public/comment-attachments -type f \
+    \( -iname '*.html' -o -iname '*.htm' -o -iname '*.svg' \
+       -o -iname '*.xml' -o -iname '*.xhtml' \) -print
+```
+
+`-H` mengikuti symlink jika direktori awal menunjuk ke storage bersama. Symlink di dalam pohon lampiran dilewati. Keluaran kosong dengan status keluar `0` berarti pencarian selesai tanpa kecocokan. Jika direktori tidak ditemukan atau akses ditolak, hasil audit belum lengkap.
+
+### Pemindahan lampiran komentar ke disk privat
+
+Kolom **Lampiran** menyimpan berkas di `storage/app/private/comment-attachments/`. Aksi **Lampiran** memeriksa izin melihat tiket dan komentar setiap kali pengguna mengunduh. Saat mengedit komentar, pengguna tetap bisa mempertahankan, mengganti, atau melepas berkas. Unggahan baru melalui kolom Lampiran, termasuk untuk gambar.
+
+Saat merilis perubahan ini, jalankan audit direktori publik di atas sebelum pemindahan. Hentikan sementara penulisan komentar dari semua instance selama pergantian rilis. Dari rilis baru, jalankan perintah berikut sebagai pengguna layanan pada setiap volume storage yang berbeda.
+
+```bash
+php artisan helpdesk:privatize-comment-attachments
+```
+
+Perintah memindahkan seluruh direktori `comment-attachments` dari disk publik ke disk privat dengan satu operasi rename pada filesystem yang sama. Path di `comments.attachments` tetap berlaku. Perintah aman diulang setelah sumber dipindahkan. Jika direktori tujuan sudah ada sementara sumber masih ada, atau sumber memuat symlink, perintah berhenti agar operator bisa memeriksa kedua lokasi sebelum melanjutkan. Setelah pemindahan, perintah memeriksa isi komentar untuk gambar atau berkas sisipan lama yang masih ada di disk publik. Bila ada, perintah mencetak tabel ID komentar dan path-nya lalu berakhir gagal; pindahkan atau hapus berkas itu dari disk publik, lalu jalankan ulang perintah.
+
+Sebelum membuka kembali penulisan, unduh satu lampiran lama melalui aksi **Lampiran** sebagai pengguna yang boleh melihat tiket. Periksa pula bahwa URL publik lamanya sudah tidak menyajikan file, termasuk dari cache CDN bila digunakan.
+
 ## Konfigurasi environment
 
 Jangan commit `.env` atau credential apa pun ke Git. Daftar berikut mengikuti [`.env.example`](.env.example).
@@ -589,12 +660,14 @@ Jangan commit `.env` atau credential apa pun ke Git. Daftar berikut mengikuti [`
 | `APP_ENV` / `APP_DEBUG` | Ya | Environment dan debug |
 | `DB_CONNECTION` / `DB_*` | Ya | Driver dan koneksi database; default proyek `mysql` |
 | `CACHE_STORE` | Ya | Cache default; `.env.example` memakai `file`. Multi-instance production untuk MCP/OTP membutuhkan store bersama, biasanya Redis |
-| `FILESYSTEM_DISK` | Ya | Disk filesystem default; `local`, `public`, atau `s3` |
+| `FILESYSTEM_DISK` | Ya | Disk filesystem default; `local`, `public`, `private`, atau `s3` |
 | `SESSION_DRIVER` | Ya | Penyimpanan session; default `file` |
+| `SESSION_LIFETIME` | Tidak | Masa berlaku session dalam menit; default `43200` (30 hari) |
 | `QUEUE_CONNECTION` | Ya | Backend queue; default `redis`. Worker: `php artisan horizon` |
 | `HORIZON_PATH` | Tidak | UI Horizon; default `horizon` |
 | `LOG_VIEWER_ENABLED` / `LOG_VIEWER_PATH` | Tidak | UI [Log Viewer](https://github.com/opcodesio/log-viewer); default `/log-viewer` |
-| `REDIS_HOST` / `REDIS_PASSWORD` / `REDIS_PORT` | Ya | Koneksi Redis untuk Horizon; cache/session/lock bersama di multi-instance |
+| `REDIS_HOST` / `REDIS_PASSWORD` / `REDIS_PORT` | Untuk Redis | Koneksi Redis untuk Horizon (`QUEUE_CONNECTION=redis`); cache/session/lock bersama di multi-instance |
+| `REDIS_CLIENT` | Tidak | Klien Redis; default `phpredis` (butuh extension PHP `redis`) |
 | `MAIL_*` | Untuk email | SMTP dan identitas pengirim; `.env.example` menunjuk Mailpit |
 | `MAIL_TIMEOUT` | Tidak | Timeout SMTP dalam detik; default `10` agar hang mail tidak memakan `max_execution_time` |
 | `EMAIL_LOGIN_EXPIRES_IN` | Tidak | Masa berlaku kode dan magic link login email dalam detik; default `600`, minimum `60`. Tombol login Email hanya muncul bila `MAIL_MAILER` bukan `log`/`array` |
@@ -609,6 +682,10 @@ Jangan commit `.env` atau credential apa pun ke Git. Daftar berikut mengikuti [`
 | `INERTIA_SSR_ENABLED` | Tidak | SSR Inertia; default `false` |
 | `HELPDESK_MCP_LOCAL_CLIENT_ID` | Tidak | ID klien MCP stdio lokal; unik per mesin klien |
 | `TALENTA_EMPLOYEE_FILE` | Tidak | Override path JSON karyawan; default `storage/app/talenta-list-employee.json` (di-ignore Git) |
+| `HELPDESK_DASHBOARD_TOKENS` | Tidak | Token API dashboard read-only, dipisahkan koma; kosong berarti API dashboard tidak bisa dipakai |
+| `HELPDESK_DASHBOARD_UNITS` | Tidak | Nama divisi tujuan yang boleh dibaca dashboard; default `IT` |
+| `HELPDESK_DASHBOARD_STREAM_POLL` | Tidak | Jeda cek database oleh stream dashboard; default `3` detik |
+| `HELPDESK_DASHBOARD_STREAM_LIFETIME` | Tidak | Lama satu koneksi stream dashboard; default `300` detik |
 
 Proyek ini membaca cache lewat `CACHE_STORE` di `config/cache.php`. Setelah migration, token MCP server-wide dikelola di **Admin → Pengaturan → Pengaturan MCP**. Environment MCP lama tetap didukung sebagai fallback rollout; daftar lengkapnya ada di [`docs/mcp/README.md`](docs/mcp/README.md).
 
@@ -656,6 +733,8 @@ Queue default adalah `redis`. Jalankan Horizon agar notifikasi tiket tidak menum
 php artisan horizon
 ```
 
+Sebagai alternatif, `composer run dev` menjalankan server Laravel, Horizon, Pail (log di terminal), dan Vite bersama-sama. Perintah ini memanggil `php artisan dev`, yang di macOS dan Linux butuh Node.js 22.13+ (`@laravel/multiplex`).
+
 Bila hosting tidak bisa menjalankan worker (produksi saat ini memakai `QUEUE_CONNECTION=sync`), notifikasi dikirim di dalam request setelah commit, satu per satu dan saling terisolasi: email yang gagal tidak menggugurkan WhatsApp dan lonceng. Turunkan `MAIL_TIMEOUT` (misalnya `5`) agar SMTP yang macet tidak menyita waktu request.
 
 Untuk frontend production-like:
@@ -694,7 +773,7 @@ Karyawan holding terikat kontrak ke **satu** badan usaha dan satu divisi asal, t
 
 Tiket menyimpan keduanya terpisah: `reporter_business_entity_id` (badan usaha kontrak pelapor, bagian "Dari" seperti kop surat) dan `business_entities_id` (badan usaha yang dilaporkan, dipilih pelapor dengan isian awal badan usaha kontraknya).
 
-Sinkron dijalankan dari menu **Organisasi → Users → Import JSON (Talenta)** (khusus `Super Admin`/`Master Admin`; matikan "Simpan perubahan" untuk preview) atau dari CLI:
+Sinkron dijalankan dari menu **Organisasi → User → Import JSON (Talenta)** (khusus `Super Admin`/`Master Admin`; matikan "Simpan perubahan" untuk preview) atau dari CLI:
 
 ```bash
 php artisan helpdesk:sync-employees /path/ke/list-employee.json          # preview, tidak menyimpan
@@ -712,14 +791,14 @@ php artisan helpdesk:sync-employees /path/ke/list-employee.json --apply  # simpa
 
 Registrasi akun dari `/phone-login` dan argumen default `helpdesk:sync-employees` membaca berkas ekspor Talenta di `TALENTA_EMPLOYEE_FILE`, default `storage/app/talenta-list-employee.json`.
 
-Cara termudah memperbaruinya tanpa terminal: buka **Users → Import JSON (Talenta)**, upload ekspor terbaru, aktifkan **Simpan perubahan**, lalu klik **Proses**. Selain menyinkronkan akun, berkas yang di-upload langsung menggantikan berkas di atas. Mode preview tidak mengubah berkas. Tombol ini hanya tampil untuk admin global.
+Cara termudah memperbaruinya tanpa terminal: buka **User → Import JSON (Talenta)**, upload ekspor terbaru, aktifkan **Simpan perubahan**, lalu klik **Proses**. Selain menyinkronkan akun, berkas yang di-upload langsung menggantikan berkas di atas. Mode preview tidak mengubah berkas. Tombol ini hanya tampil untuk admin global.
 
 > [!CAUTION]
 > Berkas ini berisi data pribadi karyawan (email, nomor HP, tanggal lahir, status pernikahan, status pajak). **Jangan pernah meng-commit-nya.** `storage/app` dan `/talenta-list-employee.json` sudah di-ignore Git. Perbarui berkas lewat tombol import di panel atau salin langsung ke server (misalnya lewat `scp`), bukan lewat repositori.
 
 ## Scheduler SLA
 
-Scheduler menjalankan `sla:check-warnings` **setiap 15 menit**. Command mencari tiket aktif yang `sla_due_at`-nya tersisa ≤ 2 jam dan belum dikirimi peringatan, lalu memberi notifikasi Filament dan WhatsApp kepada PIC atau staf unit.
+Scheduler menjalankan `sla:check-warnings` **setiap 15 menit**. Command mencari tiket aktif yang `sla_due_at`-nya tersisa ≤ 2 jam dan belum dikirimi peringatan, lalu memberi notifikasi Filament dan WhatsApp kepada PIC atau staf unit. Scheduler yang sama juga menjalankan `integrations:check` setiap 15 menit, `integrations:refresh-submissions` setiap 10 menit, `horizon:snapshot` setiap 5 menit (hanya bila antrean default memakai driver `redis`), dan `model:prune` harian untuk log exception panel.
 
 ### Production scheduler
 
@@ -735,8 +814,14 @@ Temukan binary PHP dengan `command -v php`. Pantau dan rotasi log scheduler. Com
 |---|---|
 | `php artisan sla:check-warnings` | Cek dan kirim peringatan SLA sekarang |
 | `php artisan helpdesk:sync-employees` | Preview/simpan sinkron data karyawan Talenta |
+| `php artisan permissions:sync-super-role` | Buat permission yang dikenal aplikasi dan pasang semuanya ke `Super Admin` (jalankan setiap deploy) |
+| `php artisan permissions:prune-stale` | Daftar permission usang (tidak ada di katalog); tanpa `--force` hanya membaca, `--force` menghapusnya. Langkah manual setelah daftarnya dibaca |
+| `php artisan foundation:audit` | Cek data sebelum rilis (hanya membaca): lingkungan, antrean/Redis, pemegang role dan permission penting, jumlah permission usang |
+| `php artisan integrations:check` | Tes koneksi semua integrasi aktif; admin dikabari saat terputus atau pulih |
+| `php artisan integrations:refresh-submissions` | Tarik status terbaru pengajuan eksternal (`--limit=200` per putaran) |
+| `php artisan helpdesk:privatize-comment-attachments` | Pindahkan lampiran komentar lama ke disk privat dan periksa gambar sisipan lama |
 | `php artisan schedule:work` | Menjalankan scheduler di proses foreground (local) |
-| `php artisan optimize:clear` | Menghapus cache config, route, event, dan view |
+| `php artisan optimize:clear` | Menghapus cache config, route, event, view, file compiled, dan cache aplikasi (`cache:clear`); OTP, rate limit, dan lock yang sedang berjalan ikut hilang |
 
 ## Workflow development
 
@@ -802,6 +887,7 @@ Quality check yang didukung repositori:
 vendor/bin/pint --test
 composer validate --strict
 npm run build
+npm run test:js
 ```
 
 ## Batasan dan technical debt
@@ -809,10 +895,10 @@ npm run build
 Daftar ini adalah batas perilaku aktual, bukan fitur yang dijanjikan:
 
 1. **Form publik tidak membuktikan kepemilikan nomor.** Siapa pun yang mengetahui atau mengetik nomor dapat diikat ke akun pelapor pada perangkat itu.
-2. **Akun seed `user@cs.com` tidak mendapat role `User`.** Role `User` ada di `RoleSeeder`; `UserSeeder` membuat user itu tanpa `syncRoles`.
-3. **Role `Master Admin` tidak memiliki akun seed.** Hanya Super Admin, Admin Unit, dan Staff Unit yang punya login contoh.
+2. **Akun yang sudah ada tetap memegang role `User` di samping role lain.** Role `User` diberikan saat akun dibuat dan tidak dicabut ketika role lain ditambahkan, jadi permission pelapor ikut berlaku untuk akun itu.
+3. **Role `Master Admin` tidak memiliki akun seed.** Seeder hanya membuat login contoh untuk Super Admin, Admin Unit, Staff Unit, dan User.
 4. **MCP bukan produk utama.** Dokumentasi operasional MCP tetap berbahasa Inggris di `docs/mcp/README.md` dan tidak diganti oleh README ini.
-5. **Tidak ada REST API domain.** Jangan mengasumsikan klien mobile/API terpisah; satu-satunya route `routes/api.php` adalah `GET /api/user`.
+5. **Tidak ada REST API domain untuk klien umum.** Jangan mengasumsikan klien mobile/API terpisah; `routes/api.php` hanya berisi `GET /api/user`, webhook integrasi sistem eksternal, dan feed tiket read-only untuk dashboard. Kontraknya ada di `docs/integrations/README.md` dan `docs/integrations/dashboard-api.md`.
 6. **Queue default `redis` + Horizon; produksi saat ini `sync`.** Dengan `redis`, notifikasi tiket mengantri di `notifications` dan butuh `php artisan horizon`. Dengan `sync`, notifikasi dikirim sinkron di akhir request (setelah commit) tanpa retry dan tanpa `failed_jobs`; kegagalan hanya tercatat di log sebagai `Gagal mengirim notifikasi Helpdesk`. Tes memakai `QUEUE_CONNECTION=sync` di `phpunit.xml`.
 7. **Multi-instance membutuhkan store bersama.** Komentar di `.env.example` menyatakan Redis diperlukan agar draft MCP, OTP, registrasi, rate limit, dan lock terbagi.
 8. **Registrasi panel dan reset password dimatikan; login Google dicabut.** Onboarding staf tetap manual / seeder / Talenta OTP. Tabel lama `socialite_users` masih ada dan tidak dipakai lagi.
@@ -821,7 +907,7 @@ Daftar ini adalah batas perilaku aktual, bukan fitur yang dijanjikan:
 
 ### Composer menolak versi PHP
 
-Pastikan CLI memakai PHP 8.2 atau lebih baru:
+Pastikan CLI memakai PHP 8.3 atau lebih baru:
 
 ```bash
 php -v

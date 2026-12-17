@@ -50,7 +50,7 @@ class CheckIntegrationsCommand extends Command
             : 'Pelapor tidak bisa mengirim tiket ke unit yang memakai sistem ini. Penyebab: '.$health->message;
 
         $admins = User::query()
-            ->role(['Super Admin', 'Master Admin'])
+            ->role(User::globalTicketAccessRoleNames())
             ->where('is_active', true)
             ->get();
 

@@ -10,6 +10,7 @@ use App\Support\PhoneNumber;
 use App\Support\SchemaPresence;
 use BezhanSalleh\FilamentShield\Traits\HasPanelShield;
 use Carbon\Carbon;
+use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
@@ -21,8 +22,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Spatie\Permission\Models\Role;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
@@ -98,8 +101,24 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
         'is_active',
     ];
 
+    public const MASTER_ADMIN_ROLE = 'Master Admin';
+
+    public const ADMIN_UNIT_ROLE = 'Admin Unit';
+
+    public const STAFF_UNIT_ROLE = 'Staff Unit';
+
+    /**
+     * Role pelapor. Setiap akun baru mendapatkannya lewat event created di
+     * bawah, dari jalur mana pun akun itu dibuat.
+     */
+    public const DEFAULT_ROLE = 'User';
+
     protected static function booted(): void
     {
+        static::created(function (User $user): void {
+            $user->assignDefaultRole();
+        });
+
         static::saving(function (User $user): void {
             $user->phone_normalized = PhoneNumber::canonical($user->phone);
 
@@ -228,9 +247,64 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
             ->all();
     }
 
+    public static function superAdminRoleName(): string
+    {
+        return (string) config('filament-shield.super_admin.name', 'Super Admin');
+    }
+
+    /**
+     * Role dengan akses ke tiket semua divisi.
+     *
+     * @return list<string>
+     */
+    public static function globalTicketAccessRoleNames(): array
+    {
+        return [self::superAdminRoleName(), self::MASTER_ADMIN_ROLE];
+    }
+
+    /**
+     * Role yang namanya dipakai langsung oleh aplikasi, jadi tidak boleh
+     * dihapus atau diganti namanya (lihat AppServiceProvider).
+     *
+     * @return list<string>
+     */
+    public static function systemRoleNames(): array
+    {
+        return [
+            self::superAdminRoleName(),
+            self::MASTER_ADMIN_ROLE,
+            self::ADMIN_UNIT_ROLE,
+            self::STAFF_UNIT_ROLE,
+            self::DEFAULT_ROLE,
+        ];
+    }
+
+    /**
+     * Pengganti fitur panel_user Shield, yang hanya berjalan di request web
+     * dan mencabut role saat akun dihapus. Akun yang sudah punya role lain
+     * tetap mendapat role ini, sama seperti sebelumnya.
+     */
+    public function assignDefaultRole(): void
+    {
+        $tables = config('permission.table_names');
+
+        if (! SchemaPresence::has($tables['roles']) || ! SchemaPresence::has($tables['model_has_roles'])) {
+            return;
+        }
+
+        $role = Role::query()
+            ->where('name', self::DEFAULT_ROLE)
+            ->where('guard_name', 'web')
+            ->first();
+
+        if ($role !== null) {
+            $this->assignRole($role);
+        }
+    }
+
     public function hasGlobalTicketAccess(): bool
     {
-        return $this->hasAnyRole(['Super Admin', 'Master Admin']);
+        return $this->hasAnyRole(self::globalTicketAccessRoleNames());
     }
 
     /**
@@ -311,7 +385,7 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
                 if ($includeGlobal) {
                     $query->orWhereHas(
                         'roles',
-                        fn (Builder $roles): Builder => $roles->whereIn('name', ['Super Admin', 'Master Admin']),
+                        fn (Builder $roles): Builder => $roles->whereIn('name', self::globalTicketAccessRoleNames()),
                     );
                 }
             });
@@ -359,7 +433,112 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
 
     public function isSuperAdmin(): bool
     {
-        return $this->hasRole(config('filament-shield.super_admin.name', 'Super Admin'));
+        return $this->hasRole(self::superAdminRoleName());
+    }
+
+    /**
+     * "Masuk sebagai" (filament-impersonate) untuk pemegang permission
+     * Impersonate:User; Super Admin lolos lewat Gate::before. Tanpa method ini
+     * paket mengizinkan siapa pun yang bisa membuka halaman user.
+     */
+    public function canImpersonate(): bool
+    {
+        return $this->can('impersonate', self::class);
+    }
+
+    /**
+     * Akun ini bisa dimasuki pelaku yang sedang login bila:
+     * 1. bukan Super Admin (siapa pun yang masuk sebagai Super Admin memegang
+     *    semua hak lewat Gate::before);
+     * 2. aktif dan tidak terhapus, jadi bisa membuka panel;
+     * 3. jangkauan datanya berada di dalam jangkauan pelaku;
+     * 4. semua permission-nya juga dimiliki pelaku.
+     *
+     * Dihitung sekali per request untuk tiap pasangan pelaku dan akun, karena
+     * tabel Users memanggilnya untuk setiap baris.
+     */
+    public function canBeImpersonated(): bool
+    {
+        $impersonator = Filament::auth()->user();
+
+        return once(fn (): bool => $impersonator instanceof self
+            && ! $this->isSuperAdmin()
+            && ! $this->trashed()
+            && $this->canAccessPanel(Filament::getCurrentOrDefaultPanel())
+            && $this->hasReachWithin($impersonator)
+            && $this->hasNoPermissionBeyond($impersonator));
+    }
+
+    /**
+     * Pelaku dengan akses tiket global menjangkau semua akun. Pelaku lain hanya
+     * menjangkau akun tanpa akses global yang semua divisinya juga ia tangani
+     * dan yang tidak melihat tiket di luar jangkauan pelaku; Admin Unit hanya
+     * bisa dimasuki sesama Admin Unit.
+     */
+    private function hasReachWithin(self $impersonator): bool
+    {
+        if ($impersonator->hasGlobalTicketAccess()) {
+            return true;
+        }
+
+        if ($this->hasGlobalTicketAccess()) {
+            return false;
+        }
+
+        if ($this->hasRole('Admin Unit') && ! $impersonator->hasRole('Admin Unit')) {
+            return false;
+        }
+
+        $unitIds = $this->assignedUnitIds();
+
+        return $unitIds !== []
+            && array_diff($unitIds, $impersonator->assignedUnitIds()) === []
+            && ! $this->seesRecordsBeyond($impersonator);
+    }
+
+    /**
+     * Tiket dan pengajuan eksternal juga terlihat oleh pengirimnya, ke unit
+     * mana pun tujuannya. Akun yang mengirim tiket ke unit di luar jangkauan
+     * pelaku akan membuka tiket itu (beserta komentar dan lampirannya) bagi
+     * pelaku, jadi cakupan visibleTo() kedua akun dibandingkan langsung.
+     * Tiket terhapus ikut dihitung karena masih bisa dibuka lewat filter.
+     */
+    private function seesRecordsBeyond(self $impersonator): bool
+    {
+        foreach ([Ticket::class, ExternalSubmission::class] as $model) {
+            $instance = new $model;
+
+            if (! SchemaPresence::has($instance->getTable())) {
+                continue;
+            }
+
+            $key = $instance->getQualifiedKeyName();
+            $scope = fn (self $user): Builder => $model::query()
+                ->withoutGlobalScope(SoftDeletingScope::class)
+                ->visibleTo($user);
+
+            if ($scope($this)->whereNotIn($key, $scope($impersonator)->select($key))->exists()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Permission lewat role maupun langsung. Super Admin dilewati karena lolos
+     * semua pemeriksaan lewat Gate::before.
+     */
+    private function hasNoPermissionBeyond(self $impersonator): bool
+    {
+        if ($impersonator->isSuperAdmin()) {
+            return true;
+        }
+
+        return $this->getAllPermissions()
+            ->pluck('name')
+            ->diff($impersonator->getAllPermissions()->pluck('name'))
+            ->isEmpty();
     }
 
     /**

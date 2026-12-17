@@ -77,7 +77,6 @@ class HelpdeskIntakeTool extends Tool
                 'external_user_id' => (string) ($request->get('external_user_id') ?? ''),
                 'external_message_id' => (string) ($request->get('external_message_id') ?? $request->get('message_id') ?? ''),
                 'identity_assertion' => (string) ($request->get('identity_assertion') ?? ''),
-                'transport_session_id' => (string) ($request->sessionId() ?? ''),
                 'start' => $this->booleanFlag($request->get('start')),
             ],
         );

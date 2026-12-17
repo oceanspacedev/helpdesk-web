@@ -22,7 +22,7 @@ This is the short path from a deployed Helpdesk release to the first MCP report.
 
 ### 1. Prepare the production runtime
 
-Use the normal immutable Laravel release behind HTTPS. The web server must send `/mcp/helpdesk` to `public/index.php`, preserve the `Authorization` and `MCP-Session-Id` headers, accept JSON `POST` requests, and never cache this endpoint. All application nodes must use the same database, `APP_KEY`, WhatsApp gateway configuration, and Talenta employee file. MCP server-wide values live in the shared database; tokens and identity secrets are encrypted with `APP_KEY`.
+Use the normal immutable Laravel release behind HTTPS. The web server must send `/mcp/helpdesk` to `public/index.php`, preserve the `Authorization`, `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers, accept JSON `POST` requests, and never cache this endpoint. A request whose `Origin` header is neither `APP_URL` nor localhost is rejected with HTTP 403; server-side gateways normally send no `Origin`. All application nodes must use the same database, `APP_KEY`, WhatsApp gateway configuration, and Talenta employee file. MCP server-wide values live in the shared database; tokens and identity secrets are encrypted with `APP_KEY`.
 
 For more than one application node, Redis is required for the shared MCP draft, OTP, registration, rate-limit, lock, cache, and session state. A minimal MCP-related production environment is:
 
@@ -291,7 +291,7 @@ Choose one Atlas connection mode; do not copy both Helpdesk environment variable
 | Atlas running in Docker | HTTP | A dedicated bearer token | `http://host.docker.internal:8000/mcp/helpdesk` |
 | Native local development without HTTP | Command/stdio | A stable `HELPDESK_MCP_LOCAL_CLIENT_ID` | Not applicable |
 
-HTTP is the default recommendation. Atlas shares an HTTP connection across assigned profiles, while Command/stdio starts a local MCP process for each profile. Concurrent Atlas chats therefore share one bearer token and usually one `MCP-Session-Id`. Helpdesk isolates those chats by `intake_id`, not by the shared transport session. Atlas must return the exact `intake_id` on every follow-up and must not invent a shared `conversation_id`. If Atlas can inject a unique per-chat or per-sender ID, send it as `conversation_id` or `external_user_id`; never reuse one ID for every user.
+HTTP is the default recommendation. Atlas shares an HTTP connection across assigned profiles, while Command/stdio starts a local MCP process for each profile. Concurrent Atlas chats therefore share one bearer token and one connection. The server issues no `MCP-Session-Id`, so Helpdesk isolates those chats by `intake_id`. Atlas must return the exact `intake_id` on every follow-up and must not invent a shared `conversation_id`. If Atlas can inject a unique per-chat or per-sender ID, send it as `conversation_id` or `external_user_id`; never reuse one ID for every user.
 
 #### Atlas HTTP setup (recommended)
 
@@ -396,7 +396,7 @@ A client that cannot attach an HTTP `Authorization` header cannot connect secure
 
 For stdio, use a different stable `HELPDESK_MCP_LOCAL_CLIENT_ID` for every AI client so drafts, replay records, and any explicitly identified users remain scoped to the same client principal across process restarts. Reusable reporter identity also requires the tool call to supply a stable per-user `external_user_id`. If the local client ID is empty, the server uses a safe per-process principal; separate local clients cannot accidentally share state.
 
-The installed Laravel MCP package currently advertises protocol versions through `2025-11-25`. Check client compatibility before deployment; do not add an unsupported version string without upgrading the SDK.
+The installed Laravel MCP package (v1) serves protocol `2026-07-28` through `server/discover`, and the `initialize` handshake for `2025-03-26`, `2025-06-18`, and `2025-11-25`. A client limited to `2024-11-05` is no longer supported. On `2026-07-28` every request must also carry `MCP-Protocol-Version` and `Mcp-Method` headers that match the body, plus `Mcp-Name` for `tools/call` and `prompts/get`; a missing or mismatched header returns HTTP 400. A JSON-RPC error such as an unknown tool returns HTTP 400 (404 for an unknown method), while a tool result with `isError=true` stays HTTP 200. Check client compatibility before deployment; do not add an unsupported version string without upgrading the SDK.
 
 ## Try the first report
 
@@ -578,4 +578,4 @@ php artisan test tests/Feature/HelpdeskMcpHttpFlowTest.php
 php artisan test tests/Feature/HelpdeskTicketCreationServiceTest.php
 ```
 
-The HTTP flow tests cover tool discovery, text and structured output parity, OTP-gated WhatsApp/Talenta identity, trusted WhatsApp assertions, consent-gated inline phone-only account creation, cancellation without writes when account creation is declined, ignored `reporter_name` hints, isolated A/B/C/D sessions, stable channel-user bindings, no-binding direct MCP calls, open-ended Slack, server-minted state handles, source-message replay/conflict, ticket creation, and durable recovery after cache flush.
+The HTTP flow tests cover tool discovery, `2026-07-28` discovery with mirrored headers, text and structured output parity, OTP-gated WhatsApp/Talenta identity, trusted WhatsApp assertions, consent-gated inline phone-only account creation, cancellation without writes when account creation is declined, ignored `reporter_name` hints, isolated A/B/C/D sessions, stable channel-user bindings, no-binding direct MCP calls, open-ended Slack, server-minted state handles, source-message replay/conflict, ticket creation, and durable recovery after cache flush.

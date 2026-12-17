@@ -104,7 +104,7 @@ class HelpdeskMcpSettings extends Page
                                             ->assignedToAnyUnit()
                                             ->orWhereHas(
                                                 'roles',
-                                                fn ($roles) => $roles->whereIn('name', ['Super Admin', 'Master Admin']),
+                                                fn ($roles) => $roles->whereIn('name', User::globalTicketAccessRoleNames()),
                                             ))
                                         ->orderBy('name')
                                         ->pluck('name', 'id')

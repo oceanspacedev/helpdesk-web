@@ -1,265 +1,43 @@
 <?php
 
-use App\Filament\Pages\Dashboard;
-use Awcodes\Overlook\Overlook;
-use Filament\AvatarProviders\UiAvatarsProvider;
-use Filament\Http\Middleware\Authenticate;
-use Filament\Http\Middleware\DispatchServingFilamentEvent;
-use Filament\Http\Middleware\MirrorConfigToSubpackages;
-use Filament\Widgets;
-use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
-use Illuminate\Cookie\Middleware\EncryptCookies;
-use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
-use Illuminate\Routing\Middleware\SubstituteBindings;
-use Illuminate\Session\Middleware\StartSession;
-use Illuminate\View\Middleware\ShareErrorsFromSession;
-use JeffGreco13\FilamentBreezy\Http\Livewire\Auth\Login;
-
 return [
-    /*
-    |--------------------------------------------------------------------------
-    | Filament Path
-    |--------------------------------------------------------------------------
-    |
-    | The default is `admin` but you can change it to whatever works best and
-    | doesn't conflict with the routing in your application.
-    |
-    */
-
-    'path' => env('FILAMENT_PATH', 'admin'),
 
     /*
     |--------------------------------------------------------------------------
-    | Filament Core Path
+    | Broadcasting
     |--------------------------------------------------------------------------
     |
-    | This is the path which Filament will use to load its core routes and assets.
-    | You may change it if it conflicts with your other routes.
+    | By uncommenting the Laravel Echo configuration, you may connect Filament
+    | to any Pusher-compatible websockets server.
+    |
+    | This will allow your users to receive real-time notifications.
     |
     */
 
-    'core_path' => env('FILAMENT_CORE_PATH', 'filament'),
+    'broadcasting' => [
 
-    /*
-    |--------------------------------------------------------------------------
-    | Filament Domain
-    |--------------------------------------------------------------------------
-    |
-    | You may change the domain where Filament should be active. If the domain
-    | is empty, all domains will be valid.
-    |
-    */
+        // 'echo' => [
+        //     'broadcaster' => 'pusher',
+        //     'key' => env('VITE_PUSHER_APP_KEY'),
+        //     'cluster' => env('VITE_PUSHER_APP_CLUSTER'),
+        //     'wsHost' => env('VITE_PUSHER_HOST'),
+        //     'wsPort' => env('VITE_PUSHER_PORT'),
+        //     'wssPort' => env('VITE_PUSHER_PORT'),
+        //     'authEndpoint' => '/broadcasting/auth',
+        //     'disableStats' => true,
+        //     'encrypted' => true,
+        //     'forceTLS' => env('VITE_PUSHER_SCHEME', 'https') === 'https',
+        // ],
 
-    'domain' => env('FILAMENT_DOMAIN'),
-
-    /*
-    |--------------------------------------------------------------------------
-    | Homepage URL
-    |--------------------------------------------------------------------------
-    |
-    | This is the URL that Filament will redirect the user to when they click
-    | on the sidebar's header.
-    |
-    */
-
-    'home_url' => '/admin',
-
-    /*
-    |--------------------------------------------------------------------------
-    | Brand Name
-    |--------------------------------------------------------------------------
-    |
-    | This will be displayed on the login page and in the sidebar's header.
-    |
-    */
-
-    'brand' => env('APP_NAME'),
-
-    /*
-    |--------------------------------------------------------------------------
-    | Auth
-    |--------------------------------------------------------------------------
-    |
-    | This is the configuration that Filament will use to handle authentication
-    | into the admin panel.
-    |
-    */
-
-    'auth' => [
-        'guard' => env('FILAMENT_AUTH_GUARD', 'web'),
-        'pages' => [
-            'login' => Login::class,
-        ],
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Pages
-    |--------------------------------------------------------------------------
-    |
-    | This is the namespace and directory that Filament will automatically
-    | register pages from. You may also register pages here.
-    |
-    */
-
-    'pages' => [
-        'namespace' => 'App\\Filament\\Pages',
-        'path' => app_path('Filament/Pages'),
-        'register' => [],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Resources
-    |--------------------------------------------------------------------------
-    |
-    | This is the namespace and directory that Filament will automatically
-    | register resources from. You may also register resources here.
-    |
-    */
-
-    'resources' => [
-        'namespace' => 'App\\Filament\\Resources',
-        'path' => app_path('Filament/Resources'),
-        'register' => [],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Widgets
-    |--------------------------------------------------------------------------
-    |
-    | This is the namespace and directory that Filament will automatically
-    | register dashboard widgets from. You may also register widgets here.
-    |
-    */
-
-    'widgets' => [
-        'namespace' => 'App\\Filament\\Widgets',
-        'path' => app_path('Filament/Widgets'),
-        'register' => [
-            Widgets\AccountWidget::class,
-            Overlook::class,
-        ],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Livewire
-    |--------------------------------------------------------------------------
-    |
-    | This is the namespace and directory that Filament will automatically
-    | register Livewire components inside.
-    |
-    */
-
-    'livewire' => [
-        'namespace' => 'App\\Filament',
-        'path' => app_path('Filament'),
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Dark mode
-    |--------------------------------------------------------------------------
-    |
-    | By enabling this feature, your users are able to select between a light
-    | and dark appearance for the admin panel, or let their system decide.
-    |
-    */
-
-    'dark_mode' => true,
-
-    /*
-    |--------------------------------------------------------------------------
-    | Database notifications
-    |--------------------------------------------------------------------------
-    |
-    | By enabling this feature, your users are able to open a slide-over within
-    | the admin panel to view their database notifications.
-    |
-    */
-
-    'database_notifications' => [
-        'enabled' => true,
-        'polling_interval' => '30s',
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Layout
-    |--------------------------------------------------------------------------
-    |
-    | This is the configuration for the general layout of the admin panel.
-    |
-    | You may configure the max content width from `xl` to `7xl`, or `full`
-    | for no max width.
-    |
-    */
-
-    'layout' => [
-        'actions' => [
-            'modal' => [
-                'actions' => [
-                    'alignment' => 'left',
-                ],
-            ],
-        ],
-        'forms' => [
-            'actions' => [
-                'alignment' => 'left',
-                'are_sticky' => false,
-            ],
-            'have_inline_labels' => false,
-        ],
-        'footer' => [
-            'should_show_logo' => false,
-        ],
-        'max_content_width' => null,
-        'notifications' => [
-            'vertical_alignment' => 'top',
-            'alignment' => 'right',
-        ],
-        'sidebar' => [
-            'is_collapsible_on_desktop' => true,
-            'groups' => [
-                'are_collapsible' => true,
-            ],
-            'width' => null,
-            'collapsed_width' => null,
-        ],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Favicon
-    |--------------------------------------------------------------------------
-    |
-    | This is the path to the favicon used for pages in the admin panel.
-    |
-    */
-
-    'favicon' => 'images/icon.svg',
-
-    /*
-    |--------------------------------------------------------------------------
-    | Default Avatar Provider
-    |--------------------------------------------------------------------------
-    |
-    | This is the service that will be used to retrieve default avatars if one
-    | has not been uploaded.
-    |
-    */
-
-    'default_avatar_provider' => UiAvatarsProvider::class,
 
     /*
     |--------------------------------------------------------------------------
     | Default Filesystem Disk
     |--------------------------------------------------------------------------
     |
-    | This is the storage disk Filament will use to put media. You may use any
-    | of the disks defined in the `config/filesystems.php`.
+    | This is the storage disk Filament will use to store files. You may use
+    | any of the disks defined in the `config/filesystems.php`.
     |
     */
 
@@ -267,43 +45,107 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Google Fonts
+    | Temporary File URL Expiry
     |--------------------------------------------------------------------------
     |
-    | This is the URL for Google Fonts that should be loaded. You may use any
-    | font, or set to `null` to prevent any Google Fonts from loading.
+    | When Filament generates temporary URLs for previewing private files
+    | (file uploads, image columns, image entries, rich editor attachments,
+    | etc.), this value controls how many minutes those URLs remain valid.
     |
-    | When using a custom font, you should also set the font family in your
-    | custom theme's `tailwind.config.js` file.
+    | The generated URL's expiry is rounded up to the end of the hour it
+    | falls in, so the effective lifetime will be between this value and
+    | this value plus up to 60 minutes.
     |
     */
 
-    'google_fonts' => 'https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,400;0,500;0,700;1,400;1,500;1,700&display=swap',
+    'temporary_file_url_expiry_minutes' => 30,
 
     /*
     |--------------------------------------------------------------------------
-    | Middleware
+    | Assets Path
     |--------------------------------------------------------------------------
     |
-    | You may customize the middleware stack that Filament uses to handle
-    | requests.
+    | This is the directory where Filament's assets will be published to. It
+    | is relative to the `public` directory of your Laravel application.
+    |
+    | After changing the path, you should run `php artisan filament:assets`.
     |
     */
 
-    'middleware' => [
-        'auth' => [
-            Authenticate::class,
-            'verified',
-        ],
-        'base' => [
-            EncryptCookies::class,
-            AddQueuedCookiesToResponse::class,
-            StartSession::class,
-            ShareErrorsFromSession::class,
-            PreventRequestForgery::class,
-            SubstituteBindings::class,
-            DispatchServingFilamentEvent::class,
-            MirrorConfigToSubpackages::class,
-        ],
+    'assets_path' => null,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cache Store
+    |--------------------------------------------------------------------------
+    |
+    | This is the cache store Filament will use. You may use any of the stores
+    | defined in `config/cache.php`.
+    |
+    | When set to `null`, the application's default cache store will be used.
+    |
+    */
+
+    'cache_store' => null,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cache Path
+    |--------------------------------------------------------------------------
+    |
+    | This is the directory that Filament will use to store cache files that
+    | are used to optimize the registration of components.
+    |
+    | After changing the path, you should run `php artisan filament:cache-components`.
+    |
+    */
+
+    'cache_path' => base_path('bootstrap/cache/filament'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Livewire Loading Delay
+    |--------------------------------------------------------------------------
+    |
+    | This sets the delay before loading indicators appear.
+    |
+    | Setting this to 'none' makes indicators appear immediately, which can be
+    | desirable for high-latency connections. Setting it to 'default' applies
+    | Livewire's standard 200ms delay.
+    |
+    */
+
+    'livewire_loading_delay' => 'default',
+
+    /*
+    |--------------------------------------------------------------------------
+    | File Generation
+    |--------------------------------------------------------------------------
+    |
+    | Artisan commands that generate files can be configured here by setting
+    | configuration flags that will impact their location or content.
+    |
+    | Often, this is useful to preserve file generation behavior from a
+    | previous version of Filament, to ensure consistency between older and
+    | newer generated files. These flags are often documented in the upgrade
+    | guide for the version of Filament you are upgrading to.
+    |
+    */
+
+    'file_generation' => [
+        'flags' => [],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | System Route Prefix
+    |--------------------------------------------------------------------------
+    |
+    | This is the prefix used for the system routes that Filament registers,
+    | such as the routes for downloading exports and failed import rows.
+    |
+    */
+
+    'system_route_prefix' => 'filament',
+
 ];

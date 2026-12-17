@@ -50,17 +50,28 @@ class CommentsRelationManager extends RelationManager
                     ->placeholder('Tulis tanggapan, update progres, atau pertanyaan untuk pelapor...')
                     ->toolbarButtons([
                         ['bold', 'italic', 'underline', 'link'],
-                        ['bulletList', 'orderedList', 'attachFiles'],
+                        ['bulletList', 'orderedList'],
                         ['undo', 'redo'],
                     ])
                     ->extraInputAttributes(['style' => 'min-height: 12rem;'])
                     ->required(),
                 Forms\Components\FileUpload::make('attachments')
                     ->label('Lampiran')
-                    ->helperText('Opsional. Satu file, maksimal 20 MB.')
-                    ->disk('public')
-                    ->directory('comment-attachments/'.date('m-y'))
-                    ->downloadable()
+                    ->helperText('Opsional. Pilih satu file PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, TXT, CSV, ZIP, RAR, JPG/JPEG, atau PNG (maksimal 20 MB).')
+                    ->disk('private')
+                    ->directory(Comment::ATTACHMENT_DIRECTORY.'/'.date('m-y'))
+                    ->acceptedFileTypes(TicketResource::ATTACHMENT_MIME_TYPES)
+                    ->preventFilePathTampering()
+                    ->previewable(false)
+                    ->getUploadedFileUsing(static function (Forms\Components\FileUpload $component, string $file): ?array {
+                        $metadata = $component->getUploadedFile($file, null);
+                        if ($metadata !== null) {
+                            // FilePond needs a source key to replace or remove the saved file.
+                            $metadata['url'] = '#'.rawurlencode(basename($file));
+                        }
+
+                        return $metadata;
+                    })
                     ->rules([
                         SafeUploadedFile::rule(20 * 1024 * 1024, 20 * 1024 * 1024),
                     ]),
@@ -104,7 +115,7 @@ class CommentsRelationManager extends RelationManager
                         && ! $this->getOwnerRecord()->isExternal()
                         && (bool) auth()->user()?->can('create', Comment::class)
                         && (bool) auth()->user()?->can('view', $this->getOwnerRecord()))
-                    ->mutateFormDataUsing(function (array $data): array {
+                    ->mutateDataUsing(function (array $data): array {
                         $data['user_id'] = auth()->id();
 
                         return $data;
@@ -141,7 +152,7 @@ class CommentsRelationManager extends RelationManager
                         }
                     }),
             ])
-            ->actions([
+            ->recordActions([
                 NotificationAction::make('attachment')
                     ->label('Lampiran')
                     ->icon('heroicon-o-paper-clip')
@@ -159,7 +170,7 @@ class CommentsRelationManager extends RelationManager
                         return $download;
                     })
                     ->hidden(fn (?Comment $record): bool => $record === null || blank($record->attachments))
-                    ->authorize(fn (Comment $record): bool => (bool) auth()->user()?->can('view', $record)),
+                    ->authorize('downloadAttachment'),
                 Actions\EditAction::make()
                     ->slideOver()
                     ->modalWidth('md')
@@ -171,6 +182,6 @@ class CommentsRelationManager extends RelationManager
                     ->authorize(fn (Comment $record): bool => ! $this->isReadOnly()
                         && (bool) auth()->user()?->can('delete', $record)),
             ])
-            ->bulkActions([]);
+            ->toolbarActions([]);
     }
 }

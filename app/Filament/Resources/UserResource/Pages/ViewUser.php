@@ -5,7 +5,6 @@ namespace App\Filament\Resources\UserResource\Pages;
 use App\Filament\Resources\UserResource;
 use Filament\Actions;
 use Filament\Resources\Pages\ViewRecord;
-use STS\FilamentImpersonate\Actions\Impersonate;
 
 class ViewUser extends ViewRecord
 {
@@ -15,11 +14,6 @@ class ViewUser extends ViewRecord
     {
         return [
             Actions\EditAction::make(),
-            Impersonate::make()
-                // Terjemahan bawaan paket ("Peniruan") tidak lazim dipakai.
-                ->label('Masuk sebagai user')
-                ->record($this->getRecord())
-                ->redirectTo(route('filament.admin.pages.dashboard')),
         ];
     }
 }

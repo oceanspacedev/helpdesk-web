@@ -4,32 +4,30 @@ namespace Database\Seeders;
 
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 class PermissionSeeder extends Seeder
 {
     /**
-     * Run the database seeds.
+     * Gagal keras bila permission tidak terbuat: RoleSeeder sesudahnya hanya
+     * memberi permission yang sudah ada, jadi kegagalan diam-diam di sini
+     * menghasilkan role tanpa hak.
      */
     public function run(): void
     {
         if (! array_key_exists('shield:generate', Artisan::all())) {
-            Log::warning('Command shield:generate tidak tersedia. Filament Shield belum terinstall?');
-
-            return;
+            throw new RuntimeException('Command shield:generate tidak tersedia. Filament Shield belum terpasang?');
         }
 
-        try {
-            Artisan::call('shield:generate', [
-                '--all' => true,
-                '--option' => 'policies_and_permissions',
-                '--panel' => 'admin',
-                '--ignore-existing-policies' => true,
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('Gagal generate permission via Filament Shield.', [
-                'error' => $e->getMessage(),
-            ]);
+        $exitCode = Artisan::call('shield:generate', [
+            '--all' => true,
+            '--option' => 'policies_and_permissions',
+            '--panel' => 'admin',
+            '--ignore-existing-policies' => true,
+        ]);
+
+        if ($exitCode !== 0) {
+            throw new RuntimeException("shield:generate gagal dengan exit code {$exitCode}: ".trim(Artisan::output()));
         }
     }
 }

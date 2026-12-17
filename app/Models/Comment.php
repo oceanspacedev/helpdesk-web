@@ -11,7 +11,11 @@ use App\Support\HelpdeskNotifier;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\CorruptedPathDetected;
+use League\Flysystem\PathTraversalDetected;
+use League\Flysystem\WhitespacePathNormalizer;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -31,6 +35,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class Comment extends Model
 {
     use SoftDeletes;
+
+    public const ATTACHMENT_DIRECTORY = 'comment-attachments';
 
     protected $table = 'comments';
 
@@ -60,18 +66,28 @@ class Comment extends Model
     {
         $path = ltrim((string) $this->attachments, '/');
 
-        return $path === '' ? null : $path;
+        if (! str_starts_with($path, self::ATTACHMENT_DIRECTORY.'/')) {
+            return null;
+        }
+
+        try {
+            return (new WhitespacePathNormalizer)->normalizePath($path) === $path ? $path : null;
+        } catch (CorruptedPathDetected|PathTraversalDetected) {
+            return null;
+        }
     }
 
     public function downloadStoredAttachment(): ?StreamedResponse
     {
+        Gate::authorize('downloadAttachment', $this);
+
         $path = $this->storedAttachmentPath();
-        $disk = Storage::disk('public');
-        if ($path === null || ! $disk->exists($path)) {
+        $disk = Storage::disk('private');
+        if ($path === null || ! $disk->fileExists($path)) {
             return null;
         }
 
-        return $disk->download($path);
+        return $disk->download($path, headers: ['Content-Type' => 'application/octet-stream']);
     }
 
     protected static function booted()

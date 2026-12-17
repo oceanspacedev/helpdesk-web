@@ -25,7 +25,11 @@ class ObservabilityPackagesTest extends TestCase
         $this->assertFileExists($root.'/config/horizon.php');
         $this->assertFileExists($root.'/config/log-viewer.php');
         $this->assertStringContainsString('HorizonServiceProvider::class', $providers);
-        $this->assertStringContainsString('ObservabilityAccess::filamentNavigationItems()', (string) file_get_contents($root.'/app/Providers/Filament/AdminPanelProvider.php'));
+        $this->assertFileExists($root.'/resources/views/filament/observability-sidebar-footer.blade.php');
+        $this->assertStringContainsString('ObservabilityAccess::filamentNavigationItems()', (string) file_get_contents($root.'/resources/views/filament/observability-sidebar-footer.blade.php'));
+        $panel = (string) file_get_contents($root.'/app/Providers/Filament/AdminPanelProvider.php');
+        $this->assertStringContainsString("PanelsRenderHook::SIDEBAR_FOOTER,\n                fn () => view('filament.observability-sidebar-footer')", $panel);
+        $this->assertStringNotContainsString('->navigationItems(', $panel);
         $this->assertStringContainsString('horizon:snapshot', (string) file_get_contents($root.'/routes/console.php'));
         $this->assertStringContainsString("'queue' => ['notifications', 'default']", (string) file_get_contents($root.'/config/horizon.php'));
         $this->assertStringNotContainsString('supervisor-notifications', (string) file_get_contents($root.'/config/horizon.php'));

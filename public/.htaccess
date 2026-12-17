@@ -1,9 +1,20 @@
+<IfModule mod_headers.c>
+    <If "%{REQUEST_URI} =~ m#^/storage/# || reqenv('REDIRECT_HELPDESK_STORAGE') == '1'">
+        Header onsuccess unset X-Content-Type-Options
+        Header always set X-Content-Type-Options "nosniff"
+        Header always add Content-Security-Policy "sandbox"
+    </If>
+</IfModule>
+
 <IfModule mod_rewrite.c>
     <IfModule mod_negotiation.c>
         Options -MultiViews -Indexes
     </IfModule>
 
     RewriteEngine On
+
+    # Keep the storage headers when a missing file is rewritten to index.php.
+    RewriteRule ^storage/ - [E=HELPDESK_STORAGE:1]
 
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .

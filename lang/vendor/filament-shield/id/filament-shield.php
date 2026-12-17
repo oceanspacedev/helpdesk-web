@@ -77,4 +77,9 @@ return [
     //     'reorder' => 'Reorder',
     //     'restore_any' => 'Restore Any',
     // ],
+
+    // Digabung dengan label bawaan paket; hanya method tambahan yang ditulis di sini.
+    'resource_permission_prefixes_labels' => [
+        'impersonate' => 'Masuk sebagai akun lain',
+    ],
 ];

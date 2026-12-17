@@ -2,9 +2,20 @@
 
 declare(strict_types=1);
 
+use App\Filament\Pages\Dashboard;
+use App\Filament\Pages\HelpdeskMcpSettings;
+use App\Filament\Pages\MyProfile;
+use App\Filament\Resources\ExternalSubmissionResource;
+use App\Filament\Resources\UserResource;
+use App\Filament\Widgets\AccountWidget;
+use App\Filament\Widgets\SlaLevelChart;
+use App\Filament\Widgets\SlaPerformanceChart;
+use App\Filament\Widgets\SlaPerformanceWidget;
+use App\Filament\Widgets\TicketStatusesChart;
+use App\Models\User;
+use Apriansyahrs\MekayaTheme\Auth\MekayaChangePassword;
+use Awcodes\Overlook\Widgets\OverlookWidget;
 use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
-use Filament\Pages\Dashboard;
-use Filament\Widgets\AccountWidget;
 use Filament\Widgets\FilamentInfoWidget;
 
 return [
@@ -22,7 +33,7 @@ return [
 
     'tenant_model' => null,
 
-    'auth_provider_model' => App\Models\User::class,
+    'auth_provider_model' => User::class,
 
     'super_admin' => [
         'enabled' => true,
@@ -31,8 +42,10 @@ return [
         'intercept_gate' => 'before',
     ],
 
+    // Dimatikan: fitur ini hanya berjalan di request web dan mencabut role
+    // saat akun dihapus. Role 'User' diberikan App\Models\User saat akun dibuat.
     'panel_user' => [
-        'enabled' => true,
+        'enabled' => false,
         'name' => 'User',
     ],
 
@@ -40,6 +53,8 @@ return [
         'separator' => ':',
         'case' => 'pascal',
         'generate' => true,
+        // Key custom_permissions di bawah dipakai persis seperti tertulis.
+        'format_custom_permission_keys' => false,
     ],
 
     'policies' => [
@@ -67,6 +82,7 @@ return [
             'forceDeleteAny',
             'restoreAny',
             'reorder',
+            'impersonate',
         ],
     ],
 
@@ -85,19 +101,31 @@ return [
                 'update',
                 'delete',
             ],
+            // "Masuk sebagai" (filament-impersonate): menghasilkan Impersonate:User,
+            // diperiksa UserPolicy::impersonate().
+            UserResource::class => [
+                'impersonate',
+            ],
         ],
         // "Pengajuan Saya" hanya baca dan terbuka untuk semua pengguna panel
         // (dibatasi ke pengajuan miliknya sendiri), jadi tanpa permission.
         'exclude' => [
-            App\Filament\Resources\ExternalSubmissionResource::class,
+            ExternalSubmissionResource::class,
         ],
     ],
 
+    // Tidak ada halaman atau widget yang dijaga permission Shield (tab-nya pun
+    // mati di shield_resource.tabs), jadi semuanya dikecualikan supaya
+    // permission yang tidak pernah diperiksa tidak ikut dibuat. Halaman atau
+    // widget baru yang benar-benar memeriksa permission tidak didaftarkan di sini.
     'pages' => [
         'subject' => 'class',
         'prefix' => 'view',
         'exclude' => [
             Dashboard::class,
+            HelpdeskMcpSettings::class,
+            MyProfile::class,
+            MekayaChangePassword::class,
         ],
     ],
 
@@ -107,6 +135,11 @@ return [
         'exclude' => [
             AccountWidget::class,
             FilamentInfoWidget::class,
+            SlaPerformanceWidget::class,
+            SlaPerformanceChart::class,
+            SlaLevelChart::class,
+            TicketStatusesChart::class,
+            OverlookWidget::class,
         ],
     ],
 
@@ -118,6 +151,12 @@ return [
         'Delete:Comment' => 'Delete Comment',
         'Restore:Comment' => 'Restore Comment',
         'ForceDelete:Comment' => 'Force Delete Comment',
+        // Horizon dan Log Viewer (App\Support\ObservabilityAccess). Tanpa daftar
+        // ini, menyimpan role di halaman Roles menghapus permission-nya.
+        'View:Horizon' => 'Lihat Horizon (termasuk retry job)',
+        'View:LogViewer' => 'Lihat Log Viewer',
+        'Download:LogViewer' => 'Unduh file log',
+        'Delete:LogViewer' => 'Hapus file log',
     ],
 
     'discovery' => [
