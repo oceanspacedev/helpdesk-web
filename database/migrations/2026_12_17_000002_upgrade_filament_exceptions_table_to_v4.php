@@ -31,14 +31,18 @@ return new class extends Migration
             $hasMarkdown,
             $isMysql,
         ): void {
+            // Paket v4 menyimpan null untuk ip, headers, cookies, body, dan
+            // query yang kosong, jadi kolomnya nullable di semua driver.
             if ($isMysql) {
                 $table->longText('trace')->change();
                 $table->string('path', 2048)->change();
                 $table->string('ip', 45)->nullable()->change();
-                $table->longText('headers')->nullable()->change();
-                $table->longText('cookies')->nullable()->change();
-                $table->longText('body')->nullable()->change();
-                $table->longText('query')->nullable()->change();
+            } else {
+                $table->string('ip')->nullable()->change();
+            }
+
+            foreach (['headers', 'cookies', 'body', 'query'] as $column) {
+                $table->longText($column)->nullable()->change();
             }
 
             if (! $hasRouteContext) {
@@ -101,75 +105,95 @@ return new class extends Migration
     }
 
     /**
-     * @return list<array{file: string, line: int, class: ?string, type: ?string, function: ?string, args: array}>
+     * Mengubah teks getTraceAsString() ke bentuk FlattenException::getTrace()
+     * yang dibaca ViewException: frame pertama adalah lokasi exception
+     * dilempar, lalu satu frame per baris `#N file(line): call` atau
+     * `#N [internal function]: call`. Baris lain (misalnya `#N {main}`)
+     * disimpan utuh di `file` supaya tetap terlihat.
+     *
+     * @return list<array{file: string, line: int, class: ?string, type: ?string, function: ?string, args: list<array{0: string, 1: mixed}>}>
      */
-    private function parseLegacyTrace(string $trace, string $fallbackFile, int $fallbackLine): array
+    private function parseLegacyTrace(string $trace, string $file, int $line): array
     {
-        $frames = [];
+        $frames = [$this->frame($file !== '' ? $file : '[unknown file]', $line)];
 
-        foreach (preg_split('/\r\n|\r|\n/', $trace) ?: [] as $rawLine) {
-            $line = trim($rawLine);
-            if ($line === '') {
+        foreach (preg_split('/\R/', $trace) ?: [] as $rawLine) {
+            $text = trim($rawLine);
+            if ($text === '') {
                 continue;
             }
 
-            $file = null;
-            $lineNumber = 0;
-            $call = '';
+            if (preg_match('/^#\d+\s+(?:(?<internal>\[internal function\])|(?<file>.+?)\((?<line>\d+)\)):\s*(?<call>.*)$/', $text, $match) === 1) {
+                $frames[] = $this->frame(
+                    $match['internal'] !== '' ? $match['internal'] : $match['file'],
+                    (int) $match['line'],
+                    ...$this->parseCall($match['call']),
+                );
 
-            if (preg_match('/^#\d+\s+(.+)\((\d+)\):\s*(.*)$/', $line, $match) === 1) {
-                $file = $match[1];
-                $lineNumber = (int) $match[2];
-                $call = $match[3];
-            } elseif (preg_match('/^#\d+\s+\[internal function\]:\s*(.*)$/', $line, $match) === 1) {
-                $file = '[internal function]';
-                $lineNumber = 0;
-                $call = $match[1];
-            } else {
                 continue;
             }
 
-            [$class, $type, $function] = $this->parseCall($call);
-
-            $frames[] = [
-                'file' => $file,
-                'line' => $lineNumber,
-                'class' => $class,
-                'type' => $type,
-                'function' => $function,
-                'args' => [],
-            ];
-        }
-
-        if ($frames === []) {
-            $frames[] = [
-                'file' => $fallbackFile !== '' ? $fallbackFile : '[unknown file]',
-                'line' => $fallbackLine,
-                'class' => null,
-                'type' => null,
-                'function' => null,
-                'args' => [],
-            ];
+            $frames[] = $this->frame((string) preg_replace('/^#\d+\s+/', '', $text), 0);
         }
 
         return $frames;
     }
 
     /**
-     * @return array{0: ?string, 1: ?string, 2: ?string}
+     * @param  list<array{0: string, 1: mixed}>  $args
+     * @return array{file: string, line: int, class: ?string, type: ?string, function: ?string, args: list<array{0: string, 1: mixed}>}
+     */
+    private function frame(string $file, int $line, ?string $class = null, ?string $type = null, ?string $function = null, array $args = []): array
+    {
+        return [
+            'file' => $file,
+            'line' => $line,
+            'class' => $class,
+            'type' => $type,
+            'function' => $function,
+            'args' => $args,
+        ];
+    }
+
+    /**
+     * `Class->method(args)`, `Class::method(args)`, `function(args)`, atau
+     * closure PHP 8.4 seperti `{closure:App\Foo::bar():12}(args)`.
+     *
+     * @return array{0: ?string, 1: ?string, 2: ?string, 3: list<array{0: string, 1: mixed}>}
      */
     private function parseCall(string $call): array
     {
-        if (preg_match('/^([^(:]+)(::|->)([^(]+)/', $call, $match) === 1) {
-            return [$match[1], $match[2], trim($match[3])];
+        if (preg_match('/^(?:(?<class>[^\s({]+?)(?<type>::|->))?(?<function>\{.*?\}(?=\()|[^\s(]+)\((?<args>.*)\)$/', $call, $match) !== 1) {
+            return [null, null, $call !== '' ? $call : null, []];
         }
 
-        if (preg_match('/^([^(]+)/', $call, $match) === 1) {
-            $fn = trim($match[1]);
+        return [
+            $match['class'] !== '' ? $match['class'] : null,
+            $match['type'] !== '' ? $match['type'] : null,
+            $match['function'],
+            $this->parseArgs($match['args']),
+        ];
+    }
 
-            return [null, null, $fn !== '' ? $fn : null];
-        }
+    /**
+     * Argumen getTraceAsString() sebagai pasangan [tipe, nilai] seperti
+     * FlattenException. String disimpan apa adanya, termasuk tanda kutip dan
+     * potongan `...`.
+     *
+     * @return list<array{0: string, 1: mixed}>
+     */
+    private function parseArgs(string $args): array
+    {
+        preg_match_all("/'.*?'(?=,\s|$)|Object\([^)]*\)|[^,\s][^,]*/", $args, $matches);
 
-        return [null, null, null];
+        return array_map(fn (string $arg): array => match (true) {
+            str_starts_with($arg, 'Object(') && str_ends_with($arg, ')') => ['object', substr($arg, 7, -1)],
+            $arg === 'NULL' => ['null', null],
+            $arg === 'true', $arg === 'false' => ['boolean', $arg === 'true'],
+            $arg === 'Array' => ['array', []],
+            preg_match('/^-?\d+$/', $arg) === 1 => ['integer', (int) $arg],
+            is_numeric($arg) => ['float', (float) $arg],
+            default => ['string', $arg],
+        }, array_map('trim', $matches[0]));
     }
 };

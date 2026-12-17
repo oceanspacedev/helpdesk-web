@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\PermissionRegistrar;
@@ -36,6 +37,28 @@ return new class extends Migration
         'user' => 'User',
     ];
 
+    /**
+     * Permission komentar yang diperiksa CommentPolicy.
+     */
+    private const COMMENT_PERMISSIONS = [
+        'ViewAny:Comment',
+        'View:Comment',
+        'Create:Comment',
+        'Update:Comment',
+        'Delete:Comment',
+    ];
+
+    /**
+     * Role RoleSeeder yang menulis komentar walaupun grant tiketnya hanya baca.
+     */
+    private const INTERACTIVE_ROLES = [
+        'Super Admin',
+        'Master Admin',
+        'Admin Unit',
+        'Staff Unit',
+        'User',
+    ];
+
     private const COMMENT_MODERATOR_ROLES = [
         'Super Admin',
         'Master Admin',
@@ -47,6 +70,13 @@ return new class extends Migration
      * Memigrasikan grant permission Shield v3 (snake_case) pada database yang
      * sudah ada ke penamaan Shield v4 (Action:Subject) tanpa menghapus baris
      * lama (dibiarkan untuk ditinjau lewat `permissions:prune-stale`).
+     *
+     * Role atau model yang sudah memegang permission Shield v4 (Action:Subject)
+     * sebelum migrasi ini berjalan dianggap sudah diatur di Shield v4 dan tidak
+     * disentuh, supaya grant v4 yang sengaja dicabut tidak muncul lagi dari
+     * baris lama. Grant setiap role (terjemahan dan komentar) ditulis dalam
+     * satu INSERT, jadi role yang gagal di tengah jalan tetap belum termigrasi
+     * dan dikerjakan utuh saat migrasi diulang.
      */
     public function up(): void
     {
@@ -63,69 +93,86 @@ return new class extends Migration
             return;
         }
 
+        $guard = 'web';
+        $allPermissions = DB::table($tables['permissions'])
+            ->where('guard_name', $guard)
+            ->pluck('name', 'id');
+        $legacyNames = $allPermissions->filter(fn (string $name): bool => $this->translateLegacyName($name) !== null);
+
+        if ($legacyNames->isEmpty()) {
+            return;
+        }
+
         $registrar = app(PermissionRegistrar::class);
         $registrar->forgetCachedPermissions();
 
-        $guard = 'web';
-        $now = now();
-        $legacyRows = DB::table($tables['permissions'])
-            ->where('guard_name', $guard)
-            ->get(['id', 'name']);
+        $v4PermIds = $allPermissions
+            ->filter(fn (string $name): bool => $this->isV4Name($name))
+            ->keys();
+        $alreadyMigratedRoleIds = DB::table($tables['role_has_permissions'])
+            ->whereIn($permissionKey, $v4PermIds)
+            ->pluck($roleKey)
+            ->flip();
+        $alreadyMigratedDirectModels = DB::table($tables['model_has_permissions'])
+            ->whereIn($permissionKey, $v4PermIds)
+            ->get(['model_type', $modelKey])
+            ->mapWithKeys(fn (object $grant): array => [$grant->model_type.'#'.$grant->{$modelKey} => true]);
 
-        $viewTicketLegacyId = null;
+        $v4Ids = $this->ensurePermissions(
+            $tables['permissions'],
+            $guard,
+            $legacyNames->map(fn (string $name): string => $this->translateLegacyName($name))
+                ->merge(self::COMMENT_PERMISSIONS)
+                ->unique()
+                ->values()
+                ->all(),
+        );
+        $v4IdFor = fn (string $v4Name): int => $v4Ids[strtolower($v4Name)];
 
-        foreach ($legacyRows as $legacy) {
-            $v4Name = $this->translateLegacyName((string) $legacy->name);
-            if ($v4Name === null) {
-                continue;
-            }
+        $roleGrants = DB::table($tables['role_has_permissions'])
+            ->whereIn($permissionKey, $legacyNames->keys())
+            ->orderBy($roleKey)
+            ->get([$roleKey, $permissionKey])
+            ->reject(fn (object $grant): bool => isset($alreadyMigratedRoleIds[$grant->{$roleKey}]))
+            ->groupBy($roleKey);
+        $roleNames = DB::table($tables['roles'])
+            ->whereIn('id', $roleGrants->keys())
+            ->pluck('name', 'id');
 
-            if ($legacy->name === 'view_ticket') {
-                $viewTicketLegacyId = (int) $legacy->id;
-            }
+        foreach ($roleGrants as $roleId => $grants) {
+            $heldLegacyNames = $grants->map(fn (object $grant): string => $legacyNames[$grant->{$permissionKey}]);
+            $grantNames = $heldLegacyNames
+                ->map(fn (string $name): string => $this->translateLegacyName($name))
+                ->merge($this->commentPermissionsFor((string) ($roleNames[$roleId] ?? ''), $heldLegacyNames))
+                ->unique();
 
-            DB::table($tables['permissions'])->insertOrIgnore([
-                'name' => $v4Name,
-                'guard_name' => $guard,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-
-            $v4Id = DB::table($tables['permissions'])
-                ->where('name', $v4Name)
-                ->where('guard_name', $guard)
-                ->value('id');
-
-            if ($v4Id === null) {
-                continue;
-            }
-
-            $roleIds = DB::table($tables['role_has_permissions'])
-                ->where($permissionKey, $legacy->id)
-                ->pluck($roleKey);
-
-            foreach ($roleIds as $roleId) {
-                DB::table($tables['role_has_permissions'])->insertOrIgnore([
-                    $permissionKey => $v4Id,
-                    $roleKey => $roleId,
-                ]);
-            }
-
-            $directGrants = DB::table($tables['model_has_permissions'])
-                ->where($permissionKey, $legacy->id)
-                ->get([$modelKey, 'model_type']);
-
-            foreach ($directGrants as $grant) {
-                DB::table($tables['model_has_permissions'])->insertOrIgnore([
-                    $permissionKey => $v4Id,
-                    $modelKey => $grant->{$modelKey},
-                    'model_type' => $grant->model_type,
-                ]);
-            }
+            DB::table($tables['role_has_permissions'])->insertOrIgnore(
+                $grantNames
+                    ->map(fn (string $name): array => [$permissionKey => $v4IdFor($name), $roleKey => $roleId])
+                    ->values()
+                    ->all(),
+            );
         }
 
-        if ($viewTicketLegacyId !== null) {
-            $this->backfillCommentPermissions($tables, $permissionKey, $roleKey, $guard, $viewTicketLegacyId, $now);
+        $directGrants = DB::table($tables['model_has_permissions'])
+            ->whereIn($permissionKey, $legacyNames->keys())
+            ->orderBy('model_type')
+            ->orderBy($modelKey)
+            ->get([$permissionKey, 'model_type', $modelKey])
+            ->reject(fn (object $grant): bool => isset($alreadyMigratedDirectModels[$grant->model_type.'#'.$grant->{$modelKey}]))
+            ->groupBy(fn (object $grant): string => $grant->model_type.'#'.$grant->{$modelKey});
+
+        foreach ($directGrants as $grants) {
+            DB::table($tables['model_has_permissions'])->insertOrIgnore(
+                $grants
+                    ->map(fn (object $grant): array => [
+                        $permissionKey => $v4IdFor($this->translateLegacyName($legacyNames[$grant->{$permissionKey}])),
+                        $modelKey => $grant->{$modelKey},
+                        'model_type' => $grant->model_type,
+                    ])
+                    ->values()
+                    ->all(),
+            );
         }
 
         $registrar->forgetCachedPermissions();
@@ -155,79 +202,67 @@ return new class extends Migration
     }
 
     /**
-     * @param  array<string, string>  $tables
+     * Shield v4 memakai format `Action:Subject` (satu titik dua), sedangkan v3
+     * memakai snake_case, spasi/tanda hubung, atau dua titik dua (`business::entity`).
      */
-    private function backfillCommentPermissions(
-        array $tables,
-        string $permissionKey,
-        string $roleKey,
-        string $guard,
-        int $viewTicketLegacyId,
-        mixed $now,
-    ): void {
-        $commentPerms = [
-            'ViewAny:Comment',
-            'View:Comment',
-            'Create:Comment',
-            'Update:Comment',
-            'Delete:Comment',
-        ];
+    private function isV4Name(string $name): bool
+    {
+        return preg_match('/\A[A-Za-z0-9]+:[A-Za-z0-9]+\z/', $name) === 1;
+    }
 
-        foreach ($commentPerms as $permName) {
-            DB::table($tables['permissions'])->insertOrIgnore([
-                'name' => $permName,
-                'guard_name' => $guard,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+    /**
+     * Di Shield v3 komentar mengikuti grant tiket. Role yang bisa membuat atau
+     * mengubah tiket (atau role bawaan RoleSeeder) ikut menulis komentar; role
+     * yang hanya melihat tiket hanya melihat komentar.
+     *
+     * @param  Collection<int, string>  $heldLegacyNames
+     * @return list<string>
+     */
+    private function commentPermissionsFor(string $roleName, Collection $heldLegacyNames): array
+    {
+        if (! $heldLegacyNames->contains('view_ticket')) {
+            return [];
         }
 
-        $permIds = DB::table($tables['permissions'])
-            ->whereIn('name', $commentPerms)
-            ->where('guard_name', $guard)
-            ->pluck('id', 'name');
+        $isInteractive = in_array($roleName, self::INTERACTIVE_ROLES, true)
+            || $heldLegacyNames->contains('create_ticket')
+            || $heldLegacyNames->contains('update_ticket');
 
-        $allCommentPermIds = DB::table($tables['permissions'])
-            ->where('guard_name', $guard)
-            ->where('name', 'like', '%:Comment')
-            ->pluck('id');
-
-        $ticketViewerRoleIds = DB::table($tables['role_has_permissions'])
-            ->where($permissionKey, $viewTicketLegacyId)
-            ->pluck($roleKey);
-
-        if ($ticketViewerRoleIds->isEmpty()) {
-            return;
+        if (! $isInteractive) {
+            return ['ViewAny:Comment', 'View:Comment'];
         }
 
-        $roles = DB::table($tables['roles'])
-            ->whereIn('id', $ticketViewerRoleIds)
-            ->where('guard_name', $guard)
-            ->get(['id', 'name']);
-
-        foreach ($roles as $role) {
-            $hasAnyCommentPerm = DB::table($tables['role_has_permissions'])
-                ->where($roleKey, $role->id)
-                ->whereIn($permissionKey, $allCommentPermIds)
-                ->exists();
-
-            if ($hasAnyCommentPerm) {
-                continue;
-            }
-
-            $grantNames = ['ViewAny:Comment', 'View:Comment', 'Create:Comment', 'Update:Comment'];
-            if (in_array($role->name, self::COMMENT_MODERATOR_ROLES, true)) {
-                $grantNames[] = 'Delete:Comment';
-            }
-
-            foreach ($grantNames as $grantName) {
-                if (isset($permIds[$grantName])) {
-                    DB::table($tables['role_has_permissions'])->insertOrIgnore([
-                        $permissionKey => $permIds[$grantName],
-                        $roleKey => $role->id,
-                    ]);
-                }
-            }
+        $names = ['ViewAny:Comment', 'View:Comment', 'Create:Comment', 'Update:Comment'];
+        if (in_array($roleName, self::COMMENT_MODERATOR_ROLES, true)) {
+            $names[] = 'Delete:Comment';
         }
+
+        return $names;
+    }
+
+    /**
+     * Kuncinya huruf kecil: pada collation MySQL `utf8mb4_unicode_ci` baris
+     * yang sudah ada bisa berbeda huruf besar-kecil dari nama yang diminta.
+     *
+     * @param  list<string>  $names
+     * @return array<string, int>
+     */
+    private function ensurePermissions(string $permissionsTable, string $guard, array $names): array
+    {
+        $now = now();
+
+        DB::table($permissionsTable)->insertOrIgnore(array_map(fn (string $name): array => [
+            'name' => $name,
+            'guard_name' => $guard,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ], $names));
+
+        return DB::table($permissionsTable)
+            ->where('guard_name', $guard)
+            ->whereIn('name', $names)
+            ->get(['id', 'name'])
+            ->mapWithKeys(fn (object $row): array => [strtolower($row->name) => (int) $row->id])
+            ->all();
     }
 };

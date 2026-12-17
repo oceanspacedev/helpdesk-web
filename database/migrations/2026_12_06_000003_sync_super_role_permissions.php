@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\User;
+use App\Support\PermissionCatalog;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -23,8 +25,12 @@ return new class extends Migration
             return;
         }
 
+        // Guard dibaca lebih dulu: PermissionCatalog memuat ulang config Shield
+        // dari file bila config di-cache, dan nama role ikut config itu.
+        $guard = PermissionCatalog::guard();
         $hasSuperAdmin = DB::table($tables['roles'])
-            ->where('name', config('filament-shield.super_admin.name', 'Super Admin'))
+            ->where('name', User::superAdminRoleName())
+            ->where('guard_name', $guard)
             ->exists();
 
         if (! $hasSuperAdmin) {

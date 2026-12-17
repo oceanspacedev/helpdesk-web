@@ -2,9 +2,20 @@
 
 declare(strict_types=1);
 
-use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
 use App\Filament\Pages\Dashboard;
+use App\Filament\Pages\HelpdeskMcpSettings;
+use App\Filament\Pages\MyProfile;
+use App\Filament\Resources\ExternalSubmissionResource;
+use App\Filament\Resources\UserResource;
 use App\Filament\Widgets\AccountWidget;
+use App\Filament\Widgets\SlaLevelChart;
+use App\Filament\Widgets\SlaPerformanceChart;
+use App\Filament\Widgets\SlaPerformanceWidget;
+use App\Filament\Widgets\TicketStatusesChart;
+use App\Models\User;
+use Apriansyahrs\MekayaTheme\Auth\MekayaChangePassword;
+use Awcodes\Overlook\Widgets\OverlookWidget;
+use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
 use Filament\Widgets\FilamentInfoWidget;
 
 return [
@@ -22,7 +33,7 @@ return [
 
     'tenant_model' => null,
 
-    'auth_provider_model' => App\Models\User::class,
+    'auth_provider_model' => User::class,
 
     'super_admin' => [
         'enabled' => true,
@@ -92,14 +103,14 @@ return [
             ],
             // "Masuk sebagai" (filament-impersonate): menghasilkan Impersonate:User,
             // diperiksa UserPolicy::impersonate().
-            App\Filament\Resources\UserResource::class => [
+            UserResource::class => [
                 'impersonate',
             ],
         ],
         // "Pengajuan Saya" hanya baca dan terbuka untuk semua pengguna panel
         // (dibatasi ke pengajuan miliknya sendiri), jadi tanpa permission.
         'exclude' => [
-            App\Filament\Resources\ExternalSubmissionResource::class,
+            ExternalSubmissionResource::class,
         ],
     ],
 
@@ -112,9 +123,9 @@ return [
         'prefix' => 'view',
         'exclude' => [
             Dashboard::class,
-            App\Filament\Pages\HelpdeskMcpSettings::class,
-            App\Filament\Pages\MyProfile::class,
-            Apriansyahrs\MekayaTheme\Auth\MekayaChangePassword::class,
+            HelpdeskMcpSettings::class,
+            MyProfile::class,
+            MekayaChangePassword::class,
         ],
     ],
 
@@ -124,11 +135,11 @@ return [
         'exclude' => [
             AccountWidget::class,
             FilamentInfoWidget::class,
-            App\Filament\Widgets\SlaPerformanceWidget::class,
-            App\Filament\Widgets\SlaPerformanceChart::class,
-            App\Filament\Widgets\SlaLevelChart::class,
-            App\Filament\Widgets\TicketStatusesChart::class,
-            Awcodes\Overlook\Widgets\OverlookWidget::class,
+            SlaPerformanceWidget::class,
+            SlaPerformanceChart::class,
+            SlaLevelChart::class,
+            TicketStatusesChart::class,
+            OverlookWidget::class,
         ],
     ],
 

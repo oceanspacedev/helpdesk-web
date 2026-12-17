@@ -177,6 +177,44 @@ class PermissionMaintenanceCommandsTest extends TestCase
         $this->assertSame('web', PermissionCatalog::guard());
     }
 
+    public function test_sync_renames_a_case_variant_in_place_and_keeps_its_grants(): void
+    {
+        Role::create(['name' => 'Super Admin', 'guard_name' => 'web']);
+        $this->assertSame(0, Artisan::call('permissions:sync-super-role'));
+        $masterAdmin = Role::create(['name' => 'Master Admin', 'guard_name' => 'web']);
+
+        // Nama katalog hanya ada dengan huruf berbeda, seperti baris lama di
+        // MySQL. Kembarannya (hanya mungkin pada collation case-sensitive)
+        // ikut dipegang role dan user.
+        $keeperId = Permission::findByName('View:Ticket')->id;
+        DB::table('permissions')->where('id', $keeperId)->update(['name' => 'view:ticket']);
+        $twinId = DB::table('permissions')->insertGetId(['name' => 'VIEW:TICKET', 'guard_name' => 'web']);
+        DB::table('role_has_permissions')->insert([
+            ['permission_id' => $keeperId, 'role_id' => $masterAdmin->id],
+            ['permission_id' => $twinId, 'role_id' => $masterAdmin->id],
+        ]);
+        DB::table('model_has_permissions')->insert(['permission_id' => $twinId, 'model_type' => User::class, 'model_id' => 99]);
+        $permissionCount = Permission::query()->count();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->artisan('permissions:sync-super-role')
+            ->expectsOutputToContain('1 permission diganti namanya agar sama persis dengan katalog.')
+            ->expectsOutputToContain('0 permission dibuat, 0 permission dipasang ke role Super Admin.')
+            ->assertSuccessful();
+
+        $this->assertSame([$keeperId], DB::table('permissions')->whereRaw('lower(name) = ?', ['view:ticket'])->pluck('id')->all());
+        $this->assertSame('View:Ticket', DB::table('permissions')->where('id', $keeperId)->value('name'));
+        $this->assertSame($permissionCount - 1, Permission::query()->count());
+        $this->assertTrue(Role::findByName('Super Admin')->hasPermissionTo('View:Ticket'));
+        $this->assertSame([$keeperId], DB::table('role_has_permissions')->where('role_id', $masterAdmin->id)->pluck('permission_id')->all());
+        $this->assertSame([$keeperId], DB::table('model_has_permissions')->where('model_id', 99)->pluck('permission_id')->all());
+
+        $this->artisan('permissions:sync-super-role')
+            ->doesntExpectOutputToContain('diganti namanya')
+            ->expectsOutputToContain('0 permission dibuat, 0 permission dipasang ke role Super Admin.')
+            ->assertSuccessful();
+    }
+
     public function test_audit_prints_every_block_and_writes_nothing(): void
     {
         $this->seedRolesWithStaleRows();
