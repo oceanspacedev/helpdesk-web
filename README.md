@@ -733,7 +733,7 @@ Queue default adalah `redis`. Jalankan Horizon agar notifikasi tiket tidak menum
 php artisan horizon
 ```
 
-Sebagai alternatif, `composer run dev` menjalankan server Laravel, Horizon, Pail (log di terminal), dan Vite bersama-sama. Perintah ini memanggil `php artisan dev`, yang di macOS dan Linux butuh Node.js 22.13+ (`@laravel/multiplex`).
+Sebagai alternatif, `composer run dev` menjalankan server Laravel, Horizon, Pail (log di terminal), dan Vite bersama-sama. Perintah ini memanggil `php artisan dev`, yang butuh Node.js 22.13+ di macOS dan Linux (`@laravel/multiplex`) dan Node.js 22+ di Windows (`concurrently`).
 
 Bila hosting tidak bisa menjalankan worker (produksi saat ini memakai `QUEUE_CONNECTION=sync`), notifikasi dikirim di dalam request setelah commit, satu per satu dan saling terisolasi: email yang gagal tidak menggugurkan WhatsApp dan lonceng. Turunkan `MAIL_TIMEOUT` (misalnya `5`) agar SMTP yang macet tidak menyita waktu request.
 

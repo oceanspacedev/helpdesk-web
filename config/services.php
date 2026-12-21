@@ -37,7 +37,8 @@ return [
     ],
 
     'whatsapp_gateway' => [
-        'url' => env('WAG_URL', 'https://waghub.mekayastudio.com'),
+        // An empty WAG_URL= line still falls back to WagHub.
+        'url' => env('WAG_URL') ?: 'https://waghub.mekayastudio.com',
         'token' => env('WAG_TOKEN'),
         // Keep well below PHP max_execution_time (often 30s) even when several
         // notifications are sent on the same sync request.
