@@ -328,6 +328,28 @@ class TalentaEmployeeSyncTest extends TestCase
         }
     }
 
+    public function test_public_form_skips_the_profile_step_only_for_an_unambiguous_talenta_number(): void
+    {
+        $it = Unit::create(['name' => 'IT']);
+        $entity = BusinessEntity::create(['name' => 'CV Top Selular']);
+        $this->writeEmployees([
+            $this->employee('2024.01.01.31', 'RINA', 'PRATAMA', '081200000031', 'CV Top Selular', 'IT SUPPORT', 'STAFF IT'),
+            $this->employee('2024.01.01.32', 'KEMBAR', 'SATU', '081200000032', 'CV Top Selular', 'IT SUPPORT', 'STAFF'),
+            $this->employee('2024.01.01.33', 'KEMBAR', 'DUA', '081200000032', 'CV Top Selular', 'IT SUPPORT', 'STAFF'),
+        ]);
+        config()->set('services.talenta.employee_file', $this->file);
+
+        $this->post(route('public-reporter.identify'), ['phone' => '0812-0000-0032'])->assertSessionDoesntHaveErrors();
+        $this->assertSame(0, User::query()->count());
+
+        $this->post(route('public-reporter.identify'), ['phone' => '0812-0000-0031'])->assertSessionDoesntHaveErrors();
+        $reporter = User::query()->sole();
+        $this->assertSame('RINA PRATAMA', $reporter->name);
+        $this->assertSame('2024.01.01.31', $reporter->identity);
+        $this->assertSame($entity->id, $reporter->business_entity_id);
+        $this->assertSame($it->id, $reporter->unit_id);
+    }
+
     private function writeEmployees(array $employees): void
     {
         file_put_contents($this->file, json_encode([

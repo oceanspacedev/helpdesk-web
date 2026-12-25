@@ -147,6 +147,31 @@ class UserResourceTalentaTest extends TestCase
         $this->assertSame($this->media->id, $manual->fresh()->business_entity_id);
     }
 
+    public function test_self_declared_division_only_becomes_a_membership_when_an_admin_sets_it(): void
+    {
+        $hr = Unit::create(['name' => 'HR']);
+        $reporter = User::create([
+            'name' => 'Sari Pelapor',
+            'unit_id' => $this->it->id,
+            'phone' => '6281200000032',
+            'is_active' => true,
+        ]);
+        $this->actingAs($this->admin('Master Admin'));
+
+        Livewire::test(EditUser::class, ['record' => $reporter->getRouteKey()])
+            ->fillForm(['name' => 'Sari Pelapor Baru'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+        $this->assertSame('Sari Pelapor Baru', $reporter->fresh()->name);
+        $this->assertFalse($reporter->fresh()->canProcessTickets());
+
+        Livewire::test(EditUser::class, ['record' => $reporter->getRouteKey()])
+            ->fillForm(['unit_id' => $hr->id])
+            ->call('save')
+            ->assertHasNoFormErrors();
+        $this->assertSame([$hr->id], $reporter->fresh()->assignedUnitIds());
+    }
+
     public function test_global_admin_previews_then_applies_the_talenta_import(): void
     {
         $this->actingAs($this->admin('Master Admin'));

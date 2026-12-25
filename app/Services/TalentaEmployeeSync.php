@@ -230,6 +230,32 @@ class TalentaEmployeeSync
     }
 
     /**
+     * Badan usaha menurut nama yang diisi pelapor di form publik, dibuat bila
+     * belum ada. Dicocokkan seperti nama dari Talenta supaya beda huruf besar,
+     * titik, atau spasi tidak menjadi data ganda.
+     */
+    public function businessEntityNamed(string $name): BusinessEntity
+    {
+        $this->loadMasterData();
+        $report = [];
+
+        return $this->entity(self::clean($name), $report);
+    }
+
+    /**
+     * Divisi menurut nama yang diisi pelapor; lihat businessEntityNamed(). Nama
+     * yang persis ada di Helpdesk didahulukan dari alias divisi Talenta.
+     */
+    public function unitNamed(string $name): Unit
+    {
+        $this->loadMasterData();
+        $name = self::clean($name);
+        $report = [];
+
+        return $this->units[self::key($name)] ?? $this->unit($name, $report);
+    }
+
+    /**
      * @param  array{nik: string, name: string, email: ?string, branch: string, organization: string, job: ?string, level: ?string}  $row
      */
     private function applyRow(User $user, array $row, ?BusinessEntity $entity, ?Unit $unit, $now): bool

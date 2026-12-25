@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BusinessEntity;
 use App\Models\ProblemCategory;
 use App\Models\Ticket;
 use App\Models\Unit;
@@ -16,6 +17,7 @@ use App\Services\Integrations\HelpdeskFormOptionsService;
 use App\Services\Integrations\HelpdeskReporterRegistrationService;
 use App\Services\Integrations\PublicReporterIdentityService;
 use App\Services\Integrations\PublicTicketSubmissionService;
+use App\Support\HelpdeskReporterName;
 use App\Support\PhoneNumber;
 use App\Support\SafeUploadedFile;
 use Illuminate\Http\JsonResponse;
@@ -49,6 +51,7 @@ class PublicTicketController extends Controller
         HelpdeskFormOptionsService $formOptions,
     ): Response {
         $reporter = $reporterIdentities->current($request);
+        $pendingPhone = $reporter ? null : $reporterIdentities->pendingPhone($request);
         if ($reporter) {
             $this->ensureSubmissionToken($request);
         }
@@ -67,9 +70,20 @@ class PublicTicketController extends Controller
         )['id'] ?? null;
 
         return Inertia::render('PublicTickets/Create', [
-            'screen' => $reporter ? 'ticket' : 'identify',
+            'screen' => match (true) {
+                $reporter !== null => 'ticket',
+                $pendingPhone !== null => 'profile',
+                default => 'identify',
+            },
             'reporter' => $reporter ? [
-                'phone' => $reporterIdentities->maskedPhone($reporter),
+                'phone' => $reporterIdentities->maskedPhone($reporter->phone),
+            ] : null,
+            // Nomor yang belum punya data diri. Divisi asal memuat semua divisi,
+            // termasuk yang tidak menerima laporan.
+            'pendingReporter' => $pendingPhone ? [
+                'phone' => $reporterIdentities->maskedPhone($pendingPhone),
+                'units' => Unit::query()->orderBy('name')->pluck('name'),
+                'business_entities' => BusinessEntity::query()->orderBy('name')->pluck('name'),
             ] : null,
             'submissionToken' => (string) $request->session()->get(self::SESSION_SUBMISSION_TOKEN, ''),
             'options' => $options,
@@ -89,6 +103,7 @@ class PublicTicketController extends Controller
             ],
             'urls' => [
                 'identify' => route('public-reporter.identify', absolute: false),
+                'profile' => route('public-reporter.profile', absolute: false),
                 'store' => route('public-tickets.store', absolute: false),
                 // {category} diganti id kategori di browser.
                 'externalForm' => str_replace(
@@ -133,20 +148,64 @@ class PublicTicketController extends Controller
         }
 
         $result = $registrations->resolveOrCreateFromSubmittedPhone($phone);
+        if ($result['status'] === 'profile_required') {
+            $reporterIdentities->awaitProfile($request, $phone);
 
-        $user = $result['user'] ?? null;
-        if (($result['ok'] ?? false) && $user instanceof User) {
-            $registrations->completeFromTalenta($user);
-            $request->session()->regenerate(true);
-            $reporterIdentities->rotateDeviceToken($request);
-
-            return $this->finishReporterIdentification($request, $reporterIdentities, $user);
+            return redirect()->route('public-tickets.create');
         }
 
-        return redirect()
-            ->route('public-tickets.create')
-            ->withErrors(['phone' => 'Nomor WhatsApp belum dapat digunakan. Periksa kembali atau gunakan nomor aktif lain.'])
-            ->withInput($request->only('phone'));
+        return $this->finishReporterIdentification($request, $reporterIdentities, $registrations, $result['user']);
+    }
+
+    /**
+     * Data diri pelapor yang nomornya belum dikenal. Nomornya diambil dari
+     * session, bukan dari isian, jadi akun lain tidak bisa ditunjuk.
+     */
+    public function completeProfile(
+        Request $request,
+        PublicReporterIdentityService $reporterIdentities,
+        HelpdeskReporterRegistrationService $registrations,
+    ): RedirectResponse {
+        if ($reporterIdentities->current($request)) {
+            return redirect()->route('public-tickets.create');
+        }
+
+        $phone = $reporterIdentities->pendingPhone($request);
+        if ($phone === null) {
+            return redirect()
+                ->route('public-tickets.create')
+                ->withErrors(['phone' => 'Masukkan nomor WhatsApp pelapor terlebih dahulu.']);
+        }
+
+        // Nama yang belum ada di daftar dibuat baru, jadi minimal ada hurufnya.
+        $organizationName = ['required', 'string', 'min:2', 'max:255', 'regex:/^(?=.*\p{L})[^<>]+$/u'];
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:'.HelpdeskReporterName::MAX_LENGTH],
+            'business_entity' => $organizationName,
+            'unit' => $organizationName,
+            'website' => ['nullable', 'string', 'max:0'],
+        ], [
+            'name.required' => 'Nama lengkap wajib diisi.',
+            'name.max' => 'Nama lengkap maksimal '.HelpdeskReporterName::MAX_LENGTH.' karakter.',
+            'business_entity.required' => 'Badan usaha wajib diisi.',
+            'business_entity.*' => 'Nama badan usaha tidak valid.',
+            'unit.required' => 'Divisi wajib diisi.',
+            'unit.*' => 'Nama divisi tidak valid.',
+        ]);
+        $name = HelpdeskReporterName::normalize($validated['name']);
+        if ($name === null) {
+            throw ValidationException::withMessages([
+                'name' => 'Isi nama lengkap Anda, minimal 3 huruf dan bukan nomor.',
+            ]);
+        }
+
+        $result = $registrations->resolveOrCreateFromSubmittedPhone($phone, [
+            'name' => $name,
+            'business_entity' => $validated['business_entity'],
+            'unit' => $validated['unit'],
+        ]);
+
+        return $this->finishReporterIdentification($request, $reporterIdentities, $registrations, $result['user']);
     }
 
     public function changeReporter(
@@ -550,8 +609,20 @@ class PublicTicketController extends Controller
     private function finishReporterIdentification(
         Request $request,
         PublicReporterIdentityService $reporterIdentities,
-        User $user,
+        HelpdeskReporterRegistrationService $registrations,
+        ?User $user,
     ): RedirectResponse {
+        if (! $user) {
+            return redirect()
+                ->route('public-tickets.create')
+                ->withErrors(['phone' => 'Nomor WhatsApp belum dapat digunakan. Periksa kembali atau gunakan nomor aktif lain.'])
+                ->withInput($request->only('phone'));
+        }
+
+        $registrations->completeFromTalenta($user);
+        $request->session()->regenerate(true);
+        $reporterIdentities->rotateDeviceToken($request);
+
         if (! $reporterIdentities->remember($request, $user)) {
             return redirect()
                 ->route('public-tickets.create')

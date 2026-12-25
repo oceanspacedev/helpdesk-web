@@ -203,7 +203,7 @@ class PublicTicketFormTest extends TestCase
         $this->assertSame([], $this->whatsAppGateway->messages);
     }
 
-    public function test_unknown_phone_is_created_automatically_remembered_and_owns_its_ticket_history(): void
+    public function test_unknown_phone_fills_in_a_profile_before_its_account_and_first_ticket_are_created(): void
     {
         $this->get(route('public-tickets.create'))->assertOk();
         $deviceToken = (string) session()->get(self::DEVICE_SESSION_KEY);
@@ -214,11 +214,22 @@ class PublicTicketFormTest extends TestCase
         ])
             ->assertRedirect(route('public-tickets.create'))
             ->assertSessionDoesntHaveErrors();
+
+        // Belum ada akun sampai pelapor mengisi data dirinya.
+        $this->assertDatabaseCount('users', 0);
+        $this->assertDatabaseCount('helpdesk_reporter_bindings', 0);
+        $this->assertProfilePage($this->get(route('public-tickets.create')), '0187');
+
+        $this->post(route('public-reporter.profile'), $this->validProfilePayload(['name' => '  Sari   Pelapor ']))
+            ->assertRedirect(route('public-tickets.create'))
+            ->assertSessionDoesntHaveErrors();
         $postIdentificationToken = (string) session()->get(self::DEVICE_SESSION_KEY);
         $this->assertMatchesRegularExpression('/^[A-Za-z0-9]{64}$/D', $postIdentificationToken);
 
         $reporter = User::query()->sole();
-        $this->assertNotSame('', trim($reporter->name));
+        $this->assertSame('Sari Pelapor', $reporter->name);
+        $this->assertSame($this->businessEntity->id, $reporter->business_entity_id);
+        $this->assertSame($this->otherUnit->id, $reporter->unit_id);
         $this->assertSame('6281234500187', $reporter->phone);
         $this->assertSame('6281234500187', $reporter->phone_normalized);
         $this->assertNull($reporter->email);
@@ -248,9 +259,124 @@ class PublicTicketFormTest extends TestCase
         $ticket = Ticket::query()->sole();
         $history = TicketHistory::query()->sole();
         $this->assertSame($reporter->id, $ticket->owner_id);
+        $this->assertSame($this->businessEntity->id, $ticket->reporter_business_entity_id);
+        $this->assertSame($this->otherUnit->id, $ticket->reporter_unit_id);
         $this->assertSame($reporter->id, $history->user_id);
         $this->assertSame($ticket->id, $history->ticket_id);
         $this->assertTrue($history->ticket->is($ticket));
+    }
+
+    public function test_profile_requires_a_real_name_business_entity_and_division(): void
+    {
+        $this->post(route('public-reporter.identify'), ['phone' => '0812-3450-0186']);
+
+        $this->post(route('public-reporter.profile'), [])->assertSessionHasErrors([
+            'name' => 'Nama lengkap wajib diisi.',
+            'business_entity' => 'Badan usaha wajib diisi.',
+            'unit' => 'Divisi wajib diisi.',
+        ]);
+        $this->post(route('public-reporter.profile'), $this->validProfilePayload(['business_entity' => '12345', 'unit' => '<b>IT</b>']))
+            ->assertSessionHasErrors([
+                'business_entity' => 'Nama badan usaha tidak valid.',
+                'unit' => 'Nama divisi tidak valid.',
+            ]);
+        $this->post(route('public-reporter.profile'), $this->validProfilePayload(['name' => '0812-3450-0186']))
+            ->assertSessionHasErrors(['name' => 'Isi nama lengkap Anda, minimal 3 huruf dan bukan nomor.']);
+        $this->post(route('public-reporter.profile'), $this->validProfilePayload(['website' => 'https://spam.example.test']))
+            ->assertSessionHasErrors('website');
+
+        $this->assertDatabaseCount('users', 0);
+        $this->assertDatabaseCount('helpdesk_reporter_bindings', 0);
+        $this->assertDatabaseCount('business_entities', 1);
+        $this->assertDatabaseCount('units', 2);
+    }
+
+    public function test_profile_creates_a_business_entity_and_division_that_do_not_exist_yet(): void
+    {
+        $this->post(route('public-reporter.identify'), ['phone' => '0812-3450-0181']);
+
+        $this->post(route('public-reporter.profile'), $this->validProfilePayload([
+            'business_entity' => ' PT  Cabang Baru ',
+            'unit' => 'Gudang Timur',
+        ]))->assertSessionDoesntHaveErrors();
+
+        $reporter = User::query()->sole();
+        $this->assertSame('PT Cabang Baru', $reporter->businessEntity->name);
+        $this->assertSame('Gudang Timur', $reporter->unit->name);
+        // Divisi baru tanpa kategori belum menjadi tujuan laporan.
+        $this->withCookie(PublicReporterIdentityService::COOKIE_NAME, (string) session()->get(self::DEVICE_SESSION_KEY));
+        $this->assertTicketPage($this->get(route('public-tickets.create')))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('old.business_entities_id', $reporter->business_entity_id)
+                ->where('options.units', fn ($units): bool => collect($units)->pluck('name')->sort()->values()->all() === ['HR', 'IT']));
+    }
+
+    public function test_profile_reuses_an_existing_business_entity_and_division_written_differently(): void
+    {
+        $this->post(route('public-reporter.identify'), ['phone' => '0812-3450-0180']);
+
+        $this->post(route('public-reporter.profile'), $this->validProfilePayload([
+            'business_entity' => 'COMPLETE  selular.',
+            // Alias divisi Talenta (services.talenta.division_aliases).
+            'unit' => 'it support',
+        ]))->assertSessionDoesntHaveErrors();
+
+        $reporter = User::query()->sole();
+        $this->assertSame($this->businessEntity->id, $reporter->business_entity_id);
+        $this->assertSame($this->unit->id, $reporter->unit_id);
+        $this->assertDatabaseCount('business_entities', 1);
+        $this->assertDatabaseCount('units', 2);
+    }
+
+    public function test_profile_cannot_be_submitted_without_an_identified_phone_or_for_another_account(): void
+    {
+        $reporter = $this->reporter('Reporter Sudah Lengkap', '6281234500185');
+
+        $this->post(route('public-reporter.profile'), $this->validProfilePayload(['phone' => $reporter->phone]))
+            ->assertRedirect(route('public-tickets.create'))
+            ->assertSessionHasErrors('phone');
+
+        $this->assertSame('Reporter Sudah Lengkap', $reporter->fresh()->name);
+        $this->assertDatabaseCount('users', 1);
+        $this->assertDatabaseCount('helpdesk_reporter_bindings', 0);
+    }
+
+    public function test_remembered_account_with_a_temporary_name_completes_its_profile_before_reporting(): void
+    {
+        $holding = BusinessEntity::query()->create(['name' => 'PT Holding']);
+        $reporter = $this->reporter('Pelapor WhatsApp 0184', '6281234500184');
+        // Sudah diisi admin: tidak ditimpa isian form publik.
+        $reporter->forceFill(['business_entity_id' => $holding->id])->save();
+        $submissionToken = str_repeat('Q', 40);
+        $this->rememberReporter($reporter, str_repeat('R', 64), $submissionToken);
+        $oldBinding = HelpdeskReporterBinding::query()->sole();
+
+        $this->post(route('public-tickets.store'), $this->validTicketPayload($submissionToken))
+            ->assertSessionHasErrors('reporter');
+        $this->assertDatabaseCount('tickets', 0);
+        $this->assertProfilePage($this->get(route('public-tickets.create')), '0184');
+
+        $this->post(route('public-reporter.profile'), $this->validProfilePayload())
+            ->assertSessionDoesntHaveErrors();
+
+        $reporter->refresh();
+        $this->assertSame('Sari Pelapor', $reporter->name);
+        $this->assertSame($holding->id, $reporter->business_entity_id);
+        $this->assertSame($this->otherUnit->id, $reporter->unit_id);
+        $this->assertDatabaseCount('users', 1);
+        $this->assertNotNull($oldBinding->fresh()->revoked_at);
+        $this->withCookie(PublicReporterIdentityService::COOKIE_NAME, (string) session()->get(self::DEVICE_SESSION_KEY));
+        $this->assertTicketPage($this->get(route('public-tickets.create')), '0184');
+    }
+
+    public function test_change_number_on_the_profile_step_returns_to_phone_identification(): void
+    {
+        $this->post(route('public-reporter.identify'), ['phone' => '0812-3450-0183']);
+
+        $this->post(route('public-reporter.change'))->assertRedirect(route('public-tickets.create'));
+
+        $this->assertIdentifyPage($this->get(route('public-tickets.create')));
+        $this->assertDatabaseCount('users', 0);
     }
 
     public function test_canonical_phone_variants_reuse_the_same_existing_reporter(): void
@@ -657,6 +783,21 @@ class PublicTicketFormTest extends TestCase
             );
     }
 
+    private function assertProfilePage(TestResponse $response, string $phoneNeedle): TestResponse
+    {
+        return $response
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('PublicTickets/Create')
+                ->where('screen', 'profile')
+                ->where('reporter', null)
+                ->where('pendingReporter.phone', fn (string $phone): bool => str_contains($phone, '•') && str_ends_with($phone, $phoneNeedle))
+                ->has('pendingReporter.units', 2)
+                ->has('pendingReporter.business_entities')
+                ->has('urls.profile')
+            );
+    }
+
     private function assertTicketPage(TestResponse $response, ?string $phoneNeedle = null): TestResponse
     {
         return $response
@@ -713,6 +854,19 @@ class PublicTicketFormTest extends TestCase
             self::DEVICE_SESSION_KEY => $deviceToken,
             self::SUBMISSION_SESSION_KEY => $submissionToken,
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function validProfilePayload(array $overrides = []): array
+    {
+        return array_replace([
+            'name' => 'Sari Pelapor',
+            'business_entity' => $this->businessEntity->name,
+            'unit' => $this->otherUnit->name,
+            'website' => '',
+        ], $overrides);
     }
 
     /**

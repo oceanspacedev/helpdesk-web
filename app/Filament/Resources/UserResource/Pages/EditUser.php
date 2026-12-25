@@ -12,9 +12,16 @@ class EditUser extends EditRecord
 {
     protected static string $resource = UserResource::class;
 
+    /**
+     * Divisi asal bisa diisi sendiri oleh pelapor lewat form publik, sedangkan
+     * keanggotaan divisi memberi hak menindak tiketnya. Jadi keanggotaan hanya
+     * ditambahkan bila admin sendiri yang mengganti divisi asal.
+     */
     protected function afterSave(): void
     {
-        $this->record->ensurePrimaryUnitMembership();
+        if ($this->record->wasChanged('unit_id')) {
+            $this->record->ensurePrimaryUnitMembership();
+        }
     }
 
     protected function getHeaderActions(): array
