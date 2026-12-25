@@ -42,6 +42,8 @@ import {
 const props = defineProps({
     screen: { type: String, required: true },
     reporter: { type: Object, default: null },
+    // Nomor yang belum punya data diri: { phone, units, business_entities }, dua terakhir berupa nama.
+    pendingReporter: { type: Object, default: null },
     submissionToken: { type: String, default: '' },
     options: { type: Object, required: true },
     defaultPriorityId: { type: [Number, String], default: null },
@@ -115,6 +117,16 @@ const identityForm = useForm({
     phone: props.old.phone ?? '',
     website: '',
 });
+
+const profileForm = useForm({
+    name: '',
+    business_entity: '',
+    unit: '',
+    website: '',
+});
+const asNameOptions = (names) => (names ?? []).map((name) => ({ id: name, name }));
+const profileEntityOptions = computed(() => asNameOptions(props.pendingReporter?.business_entities));
+const profileUnitOptions = computed(() => asNameOptions(props.pendingReporter?.units));
 
 const ticketForm = useForm({
     submission_token: props.submissionToken,
@@ -291,8 +303,13 @@ const attachmentSummary = computed(() => {
 });
 
 const ticketErrors = computed(() => Object.values(ticketForm.errors).filter(Boolean));
-const identityErrors = computed(() => Object.values(identityForm.errors).filter(Boolean));
 const changeErrors = computed(() => Object.values(changeForm.errors).filter(Boolean));
+const identityErrors = computed(() =>
+    props.pendingReporter
+        ? [...changeErrors.value, ...Object.values(profileForm.errors).filter(Boolean)]
+        : // Session habis saat mengisi data diri: pelapor kembali ke layar nomor.
+          [...Object.values(identityForm.errors), profileForm.errors.phone].filter(Boolean),
+);
 const wizardGeneralError = computed(
     () =>
         ticketForm.errors.external ||
@@ -346,6 +363,8 @@ watch(
         const changed = lastReporterPhone !== '' && phone !== lastReporterPhone;
         lastReporterPhone = phone;
         if (!changed) {
+            // Baru dikenali di halaman ini: badan usahanya jadi isian awal.
+            ticketForm.business_entities_id ||= props.old.business_entities_id ?? '';
             return;
         }
         // Form yang masih dimuat untuk pelapor lama diabaikan saat tiba.
@@ -527,7 +546,13 @@ function pickFiles() {
 }
 
 function submitIdentity() {
+    profileForm.clearErrors();
     identityForm.post(props.urls.identify);
+}
+
+function submitProfile() {
+    // Isian dikosongkan agar tidak terbawa ke pelapor berikutnya di perangkat ini.
+    profileForm.post(props.urls.profile, { onSuccess: () => profileForm.reset() });
 }
 
 function entityErrors() {
@@ -1078,8 +1103,11 @@ function changeReporter() {
                         </span>
                     </div>
                     <h1 class="mt-4 font-heading text-lg font-medium text-gray-950 dark:text-white">
-                        Buat laporan
+                        {{ pendingReporter ? 'Lengkapi data diri' : 'Buat laporan' }}
                     </h1>
+                    <p v-if="pendingReporter" class="mt-2 text-center text-sm text-gray-500 dark:text-gray-400">
+                        Nomor <span class="whitespace-nowrap">{{ pendingReporter.phone }}</span> belum punya data pelapor. Cukup diisi sekali.
+                    </p>
                 </header>
 
                 <div class="mt-8 space-y-6">
@@ -1100,7 +1128,79 @@ function changeReporter() {
                         </ul>
                     </Callout>
 
-                    <form class="space-y-6" @submit.prevent="submitIdentity">
+                    <form v-if="pendingReporter" class="space-y-6" novalidate @submit.prevent="submitProfile">
+                        <div class="fi-sr-only" aria-hidden="true">
+                            <label for="profile_website">Website</label>
+                            <input
+                                id="profile_website"
+                                v-model="profileForm.website"
+                                type="text"
+                                tabindex="-1"
+                                autocomplete="off"
+                            />
+                        </div>
+
+                        <Field id="name" label="Nama lengkap" required :error="profileForm.errors.name">
+                            <Input
+                                id="name"
+                                v-model="profileForm.name"
+                                type="text"
+                                maxlength="100"
+                                required
+                                autocomplete="name"
+                                autofocus
+                                :invalid="Boolean(profileForm.errors.name)"
+                            />
+                        </Field>
+
+                        <Field
+                            id="profile_business_entity"
+                            label="Badan usaha"
+                            required
+                            :error="profileForm.errors.business_entity"
+                            hint="Tempat Anda bekerja. Belum ada di daftar? Ketik namanya."
+                        >
+                            <SelectInput
+                                id="profile_business_entity"
+                                v-model="profileForm.business_entity"
+                                required
+                                creatable
+                                placeholder="Pilih atau tambah badan usaha"
+                                :options="profileEntityOptions"
+                                :invalid="Boolean(profileForm.errors.business_entity)"
+                            />
+                        </Field>
+
+                        <Field
+                            id="profile_unit"
+                            label="Divisi"
+                            required
+                            :error="profileForm.errors.unit"
+                            hint="Divisi Anda, bukan tujuan laporan. Belum ada di daftar? Ketik namanya."
+                        >
+                            <SelectInput
+                                id="profile_unit"
+                                v-model="profileForm.unit"
+                                required
+                                creatable
+                                placeholder="Pilih atau tambah divisi"
+                                :options="profileUnitOptions"
+                                :invalid="Boolean(profileForm.errors.unit)"
+                            />
+                        </Field>
+
+                        <Button type="submit" block :processing="profileForm.processing">
+                            {{ profileForm.processing ? 'Menyimpan…' : 'Lanjut isi laporan' }}
+                        </Button>
+
+                        <div class="text-center">
+                            <TextLink tag="button" type="button" :disabled="changeForm.processing" @click="changeReporter">
+                                Ganti nomor
+                            </TextLink>
+                        </div>
+                    </form>
+
+                    <form v-else class="space-y-6" @submit.prevent="submitIdentity">
                         <div class="fi-sr-only" aria-hidden="true">
                             <label for="identity_website">Website</label>
                             <input

@@ -145,7 +145,7 @@ class UserResource extends Resource
                                 ->multiple()
                                 ->searchable()
                                 ->preload()
-                                ->helperText('Divisi asal selalu ikut ditangani.'),
+                                ->helperText('Divisi asal ikut ditambahkan saat Anda mengisi atau menggantinya.'),
                         ]),
                     Section::make('Verifikasi Email')
                         ->description(fn (?User $record): string => $record?->hasTalentaEmail()

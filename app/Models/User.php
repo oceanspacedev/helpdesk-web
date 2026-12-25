@@ -178,8 +178,8 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
     }
 
     /**
-     * Divisi asal karyawan (dari Talenta). Divisi ini juga selalu menjadi
-     * salah satu divisi yang ditangani user.
+     * Divisi asal: dari Talenta, diatur admin, atau diisi sendiri oleh pelapor
+     * di form publik. Isian pelapor tidak menjadikannya divisi yang ditangani.
      */
     public function unit(): BelongsTo
     {

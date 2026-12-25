@@ -42,18 +42,13 @@ class HelpdeskReporterRegistrationService
         }
 
         $phone = PhoneNumber::canonical($user->phone);
-        $matches = $phone === null ? [] : $this->employees->findAllByPhone($phone);
-        if (count($matches) !== 1) {
-            return false;
-        }
-
-        $nik = TalentaEmployee::identity($matches[0]);
-        if ($nik === null || User::query()->withTrashed()->where('identity', $nik)->whereKeyNot($user->getKey())->exists()) {
+        $employee = $phone === null ? null : $this->unclaimedEmployee($phone, $user);
+        if ($employee === null) {
             return false;
         }
 
         try {
-            DB::transaction(fn () => ($this->talenta ?? app(TalentaEmployeeSync::class))->applyProfile($user, $matches[0]));
+            DB::transaction(fn () => ($this->talenta ?? app(TalentaEmployeeSync::class))->applyProfile($user, $employee));
         } catch (Throwable $exception) {
             report($exception);
             $user->refresh();
@@ -65,13 +60,39 @@ class HelpdeskReporterRegistrationService
     }
 
     /**
+     * Satu-satunya karyawan Talenta dengan nomor ini, selama NIK-nya belum
+     * dipakai akun lain.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function unclaimedEmployee(string $phone, ?User $user): ?array
+    {
+        $matches = $this->employees->findAllByPhone($phone);
+        if (count($matches) !== 1 || TalentaEmployee::name($matches[0]) === null) {
+            return null;
+        }
+
+        $nik = TalentaEmployee::identity($matches[0]);
+        if ($nik === null || User::query()->withTrashed()->where('identity', $nik)->whereKeyNot($user?->getKey())->exists()) {
+            return null;
+        }
+
+        return $matches[0];
+    }
+
+    /**
      * Resolve a public-form identity from a submitted phone number without
      * treating the number as proof of ownership. Existing active Helpdesk
-     * users are reused; otherwise a minimal phone-only reporter is created.
+     * users are reused and Talenta employees are created from the directory.
+     * Any other number, including an older account that still has a temporary
+     * name, returns `profile_required` until the reporter's own profile is
+     * passed in, so no account is ever created without a real name. A business
+     * entity or division that does not exist yet is created with the account.
      *
+     * @param  array{name: string, business_entity: string, unit: string}|null  $profile
      * @return array{ok: bool, status: string, message: string, user: ?User, created: bool}
      */
-    public function resolveOrCreateFromSubmittedPhone(string $phone): array
+    public function resolveOrCreateFromSubmittedPhone(string $phone, ?array $profile = null): array
     {
         $phone = PhoneNumber::canonical($phone);
         if ($phone === null) {
@@ -84,8 +105,8 @@ class HelpdeskReporterRegistrationService
         }
 
         try {
-            return Cache::lock($lockKey, 30)->block(5, function () use ($phone): array {
-                return DB::transaction(function () use ($phone): array {
+            return Cache::lock($lockKey, 30)->block(5, function () use ($phone, $profile): array {
+                return DB::transaction(function () use ($phone, $profile): array {
                     $users = User::query()
                         ->withTrashed()
                         ->where('phone_normalized', $phone)
@@ -106,19 +127,37 @@ class HelpdeskReporterRegistrationService
                             'Nomor WhatsApp terdaftar pada akun Helpdesk yang tidak aktif. Hubungi administrator.',
                         );
                     }
-                    if ($existing) {
+                    if ($existing && ! HelpdeskReporterName::isPlaceholder($existing)) {
                         return $this->success('existing', $existing, false);
                     }
 
-                    $user = User::query()->create([
-                        'name' => HelpdeskReporterName::placeholder($phone),
+                    $employee = $this->unclaimedEmployee($phone, $existing);
+                    if ($employee === null && $profile === null) {
+                        return $this->failure('profile_required', 'Lengkapi data diri pelapor untuk melanjutkan.');
+                    }
+
+                    $user = $existing ?? new User([
                         'email' => null,
                         'phone' => $phone,
                         'password' => null,
                         'is_active' => true,
                     ]);
+                    if ($employee !== null) {
+                        // Sisa profilnya dilengkapi completeFromTalenta().
+                        $user->name = TalentaEmployee::name($employee);
+                    } else {
+                        // Divisi asal hanya keterangan pelapor. Keanggotaan divisi
+                        // (hak menindak tiket) tetap hanya diberikan admin atau Talenta.
+                        $organization = $this->talenta ?? app(TalentaEmployeeSync::class);
+                        $user->name = $profile['name'];
+                        $user->business_entity_id ??= $organization->businessEntityNamed($profile['business_entity'])->id;
+                        $user->unit_id ??= $organization->unitNamed($profile['unit'])->id;
+                    }
+                    $user->save();
 
-                    return $this->success('created_phone', $user, true);
+                    return $existing
+                        ? $this->success('completed', $user, false)
+                        : $this->success('created_phone', $user, true);
                 }, 3);
             });
         } catch (LockTimeoutException) {

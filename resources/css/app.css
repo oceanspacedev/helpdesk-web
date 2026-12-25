@@ -327,11 +327,11 @@
     }
 
     .mky-card {
-        @apply overflow-hidden rounded-xl bg-gray-50 p-1 ring-1 ring-gray-200 dark:bg-gray-950 dark:ring-white/10;
+        @apply rounded-xl bg-gray-50 p-1 ring-1 ring-gray-200 dark:bg-gray-950 dark:ring-white/10;
     }
 
     .mky-card-content {
-        @apply overflow-hidden rounded-lg bg-white p-4 ring-1 ring-gray-200 dark:bg-gray-900 dark:ring-white/10;
+        @apply rounded-lg bg-white p-4 ring-1 ring-gray-200 dark:bg-gray-900 dark:ring-white/10;
     }
 
     .fi-callout.fi-color-info {

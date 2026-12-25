@@ -13,6 +13,8 @@ const props = defineProps({
     required: { type: Boolean, default: false },
     placeholder: { type: String, default: 'Pilih' },
     options: { type: Array, default: () => [] },
+    // Nama yang tidak ada di daftar boleh diketik; nilainya nama itu sendiri.
+    creatable: { type: Boolean, default: false },
 });
 
 const model = defineModel({ default: '' });
@@ -24,10 +26,12 @@ const open = ref(false);
 const query = ref('');
 const activeIndex = ref(-1);
 
-const searchable = computed(() => props.options.length > SEARCHABLE_AFTER);
+const searchable = computed(() => props.creatable || props.options.length > SEARCHABLE_AFTER);
 
 const selected = computed(
-    () => props.options.find((option) => String(option.id) === String(model.value)) ?? null,
+    () =>
+        props.options.find((option) => String(option.id) === String(model.value)) ??
+        (props.creatable && model.value ? { id: model.value, name: model.value } : null),
 );
 
 const filtered = computed(() => {
@@ -36,13 +40,19 @@ const filtered = computed(() => {
         return props.options;
     }
 
-    return props.options.filter((option) => option.name.toLowerCase().includes(needle));
+    const matches = props.options.filter((option) => option.name.toLowerCase().includes(needle));
+    if (props.creatable && !matches.some((option) => option.name.toLowerCase() === needle)) {
+        const name = query.value.trim().replace(/\s+/g, ' ');
+        matches.push({ id: name, name, isNew: true });
+    }
+
+    return matches;
 });
 
 watch(
     () => props.options,
     (options) => {
-        if (model.value !== '' && model.value != null && !options.some((option) => String(option.id) === String(model.value))) {
+        if (!props.creatable && model.value !== '' && model.value != null && !options.some((option) => String(option.id) === String(model.value))) {
             model.value = '';
         }
     },
@@ -235,7 +245,8 @@ onUnmounted(() => {
                             v-model="query"
                             type="search"
                             class="fi-input"
-                            placeholder="Cari..."
+                            :placeholder="creatable ? 'Cari atau ketik nama baru' : 'Cari...'"
+                            maxlength="255"
                             autocomplete="off"
                             @keydown="onSearchKeydown"
                         />
@@ -249,7 +260,9 @@ onUnmounted(() => {
                 class="fi-select-input-options-ctn max-h-60 overflow-y-auto py-1"
                 role="listbox"
             >
-                <li v-if="!filtered.length" class="fi-select-input-message">Tidak ada hasil.</li>
+                <li v-if="!filtered.length" class="fi-select-input-message">
+                    {{ creatable ? 'Ketik nama untuk menambahkan.' : 'Tidak ada hasil.' }}
+                </li>
                 <li
                     v-for="(option, index) in filtered"
                     :key="option.id"
@@ -267,7 +280,7 @@ onUnmounted(() => {
                         @mouseenter="activeIndex = index"
                         @click="choose(option)"
                     >
-                        {{ option.name }}
+                        {{ option.isNew ? `Tambah “${option.name}”` : option.name }}
                     </button>
                 </li>
             </ul>

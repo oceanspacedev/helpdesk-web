@@ -19,11 +19,9 @@ use App\Services\Integrations\External\ExternalFormSchema;
 use App\Services\Integrations\External\ExternalTicketService;
 use App\Services\Integrations\External\ExternalUnavailableException;
 use App\Services\Integrations\HelpdeskReporterIdentityService;
-use App\Services\Integrations\HelpdeskReporterRegistrationService;
 use App\Services\Integrations\PublicReporterIdentityService;
 use App\Services\WhatsAppGateway;
 use App\Support\HelpdeskReporterName;
-use App\Support\HelpdeskWhatsAppMessage;
 use Database\Seeders\RoleSeeder;
 use Filament\Forms\Components\Repeater;
 use Illuminate\Database\Schema\Blueprint;
@@ -1290,28 +1288,37 @@ class ExternalTicketUiTest extends TestCase
         }
     }
 
-    public function test_new_reporter_types_their_own_name_instead_of_the_placeholder(): void
+    public function test_panel_account_with_a_temporary_name_types_its_own_name(): void
     {
+        $undoRepeaterFake = Repeater::fake();
         Http::fake([
             self::BASE.'/forms/IK' => Http::response(['data' => $this->formDefinition()]),
             self::BASE.'/tickets' => Http::response(['data' => $this->snapshot('open', 'Diterima')], 201),
         ]);
-        // Nomor yang tidak ada di Talenta maupun helpdesk: akun dibuat dengan nama sementara.
-        $result = app(HelpdeskReporterRegistrationService::class)->resolveOrCreateFromSubmittedPhone('081234500666');
-        $reporter = $result['user'];
-        $this->assertSame(HelpdeskReporterName::placeholder('6281234500666'), $reporter->name);
+        // Akun lama dari form publik, sebelum pelapor diminta mengisi data diri.
+        $reporter = $this->unitUser('Admin Unit', $this->it, HelpdeskReporterName::placeholder('6281234500666'));
+        $reporter->forceFill(['phone' => '6281234500666'])->save();
         $this->assertTrue(HelpdeskReporterName::isPlaceholder($reporter));
-        $this->rememberReporter($reporter, str_repeat('N', 64), str_repeat('S', 40));
+        $this->actingAs($reporter);
 
-        // Field nama tidak otomatis: pelapor mengisinya sendiri.
-        $this->getJson(route('public-tickets.external-form', $this->category))
-            ->assertOk()
-            ->assertJsonPath('data.fields.0.key', 'nama')
-            ->assertJsonMissingPath('data.fields.0.auto');
-
-        $payload = $this->externalPayload(str_repeat('S', 40));
-        $payload['answers']['nama'] = 'Sari Pemohon Baru';
-        $this->post(route('public-tickets.store'), $payload)->assertSessionHasNoErrors();
+        Livewire::test(CreateTicket::class)
+            ->fillForm([
+                'unit_id' => $this->busdev->id,
+                'problem_category_id' => $this->category->id,
+            ])
+            ->fillForm([
+                'title' => 'IK Penerimaan Barang',
+                'external_business_entity' => 'CS',
+                // Field nama tidak otomatis: pelapor mengisinya sendiri.
+                'answers.nama' => 'Sari Pemohon Baru',
+                'answers.jenis' => 'baru',
+                'answers.tujuan' => 'Standarisasi',
+                'answers.proses' => [['judul' => 'Terima barang']],
+            ])
+            ->set('data.answers.dokumen', [UploadedFile::fake()->create('draft.pdf', 12, 'application/pdf')])
+            ->call('create')
+            ->assertHasNoFormErrors();
+        $undoRepeaterFake();
 
         $fields = $this->sentTicketFields()[0];
         $this->assertSame('Sari Pemohon Baru', $fields['answers[nama]']);

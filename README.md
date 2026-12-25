@@ -107,7 +107,7 @@ Hak akses panel ditentukan permission Filament Shield pada masing-masing role, l
 
 Hanya user aktif yang dapat masuk panel. `User::canAccessPanel()` cukup memeriksa `is_active`, setara dnd-web dan gais-web: login lewat kata sandi, OTP WhatsApp, atau email semuanya membuka panel. Verifikasi email (`email_verified_at` + `email_verified_via`) hanya menentukan apakah user menerima notifikasi email.
 
-`Super Admin` dan `Master Admin` memiliki akses tiket global (`hasGlobalTicketAccess()`). Selain itu, **setiap anggota aktif sebuah divisi adalah penindak** tiket yang masuk ke divisi itu (`user_entities`): ikut di-blast saat tiket baru masuk dan boleh memproses selama belum ada PIC. Divisi asal (`users.unit_id`) selalu ikut menjadi keanggotaan. Bila kategori tiket punya PIC default yang masih berwenang, notifikasi tiket baru hanya dikirim ke para PIC itu, bukan ke seluruh anggota divisi.
+`Super Admin` dan `Master Admin` memiliki akses tiket global (`hasGlobalTicketAccess()`). Selain itu, **setiap anggota aktif sebuah divisi adalah penindak** tiket yang masuk ke divisi itu (`user_entities`): ikut di-blast saat tiket baru masuk dan boleh memproses selama belum ada PIC. Divisi asal (`users.unit_id`) ikut menjadi keanggotaan bila berasal dari Talenta atau diisi admin di panel, tidak bila diisi pelapor di form publik. Bila kategori tiket punya PIC default yang masih berwenang, notifikasi tiket baru hanya dikirim ke para PIC itu, bukan ke seluruh anggota divisi.
 
 Role dan permission-nya hanya diatur `Super Admin`: membuat, mengubah, dan menghapus role tidak bisa diberikan lewat permission, karena siapa pun yang bisa mengubah role bisa mencentang permission apa saja untuk role-nya sendiri. `ViewAny:Role` dan `View:Role` hanya membuka daftar role. Lima role di atas dipakai langsung oleh aplikasi lewat namanya, jadi tidak bisa dihapus atau diganti namanya; permission-nya tetap bisa diubah.
 
@@ -140,8 +140,10 @@ Screenshot panel di README ini diambil 3 November 2026, sebelum tautan Horizon d
 flowchart LR
     A[Pelapor buka / atau /lapor] --> B{Perangkat sudah terikat?}
     B -- Tidak --> C[Masukkan nomor WhatsApp]
-    C --> D[Pakai atau buat akun pelapor]
-    D --> E[Form tiket]
+    C --> D{Nomor ada di Helpdesk atau Talenta?}
+    D -- Ya --> E[Form tiket]
+    D -- Tidak --> L[Isi nama, badan usaha, divisi]
+    L --> E
     B -- Ya --> E
     E --> F[Kirim tiket]
     F --> G[Panel /admin]
@@ -165,8 +167,11 @@ Kedua alamat menampilkan pengalaman pengajuan yang sama. `GET /` dan `GET /lapor
 
 1. Pelapor memasukkan nomor WhatsApp.
 2. Sistem menormalkan nomor ke format kanonik dan memakai pengguna Helpdesk aktif yang sudah memiliki nomor tersebut.
-3. Jika nomor belum ditemukan, sistem membuat akun pelapor minimal berbasis nomor telepon di basis data Helpdesk. Pelapor tidak perlu mengisi nama atau kode OTP.
-4. Browser/perangkat diikat ke akun pelapor dan form tiket ditampilkan.
+3. Jika nomor belum ditemukan tetapi cocok dengan tepat satu karyawan Talenta, akun dibuat dari data Talenta.
+4. Jika nomor tidak ada di keduanya, pelapor mengisi nama lengkap, badan usaha, dan divisi asal satu kali. Akun baru dibuat setelah data itu diisi. Badan usaha atau divisi yang belum ada di daftar bisa diketik dan ikut dibuat; beda huruf besar, titik, atau spasi dianggap nama yang sama. Divisi baru belum menjadi tujuan laporan sampai admin memberinya kategori masalah. Akun lama yang masih bernama "Pelapor WhatsApp 1234" melewati langkah yang sama saat pelapornya membuka form lagi.
+5. Browser/perangkat diikat ke akun pelapor dan form tiket ditampilkan. Tidak ada kode OTP.
+
+Divisi asal yang diisi pelapor hanya keterangan di profil dan tiket. Hak menindak tiket divisi tetap berasal dari **Divisi yang ditangani**, yang diatur admin atau sinkron Talenta.
 
 Alur publik ini sengaja tidak melakukan verifikasi kepemilikan nomor. Pelapor harus memastikan nomor yang dimasukkan benar dan dapat dihubungi.
 

@@ -53,6 +53,10 @@ Route::controller(PublicTicketController::class)->group(function (): void {
             ->middleware(['throttle:public-reporter-identify', HandleInertiaRequests::class])
             ->block(30, 10)
             ->name('identify');
+        Route::post('/data-diri', 'completeProfile')
+            ->middleware(['throttle:public-reporter-identify', HandleInertiaRequests::class])
+            ->block(30, 10)
+            ->name('profile');
         Route::post('/ganti', 'changeReporter')
             ->middleware(['throttle:20,1', HandleInertiaRequests::class])
             ->block(30, 10)

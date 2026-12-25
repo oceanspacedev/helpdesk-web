@@ -105,7 +105,11 @@ class DefaultUserRoleTest extends TestCase
         $employees->shouldReceive('findAllByPhone')->andReturn([]);
         $service = new HelpdeskReporterRegistrationService($employees);
 
-        $fromPublicForm = $service->resolveOrCreateFromSubmittedPhone('0812-0000-0005');
+        $fromPublicForm = $service->resolveOrCreateFromSubmittedPhone('0812-0000-0005', [
+            'name' => 'Pelapor Form',
+            'business_entity' => 'Complete Selular',
+            'unit' => 'IT',
+        ]);
         $this->assertSame('created_phone', $fromPublicForm['status']);
         $this->assertDefaultRoleOnly($fromPublicForm['user']);
 
@@ -126,8 +130,17 @@ class DefaultUserRoleTest extends TestCase
         $this->post(route('public-reporter.identify'), ['phone' => '0812-0000-0007'])
             ->assertRedirect(route('public-tickets.create'))
             ->assertSessionDoesntHaveErrors();
+        $this->post(route('public-reporter.profile'), [
+            'name' => 'Pelapor Form',
+            'business_entity' => 'Complete Selular',
+            'unit' => 'IT',
+        ])->assertSessionDoesntHaveErrors();
 
-        $this->assertDefaultRoleOnly(User::query()->where('phone_normalized', '6281200000007')->sole());
+        $reporter = User::query()->where('phone_normalized', '6281200000007')->sole();
+        $this->assertDefaultRoleOnly($reporter);
+        // Divisi yang diisi sendiri tidak memberi hak menindak tiket divisi itu.
+        $this->assertNotNull($reporter->unit_id);
+        $this->assertFalse($reporter->canProcessTickets());
     }
 
     public function test_reporter_created_from_talenta_while_creating_an_mcp_ticket_gets_the_user_role(): void

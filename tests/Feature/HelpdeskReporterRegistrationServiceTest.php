@@ -22,14 +22,23 @@ class HelpdeskReporterRegistrationServiceTest extends TestCase
         Cache::flush();
     }
 
-    public function test_phone_input_resolution_creates_a_minimal_reporter_without_directory_lookup(): void
+    public function test_phone_input_resolution_asks_an_unknown_number_for_a_profile_before_creating_it(): void
     {
         $employees = Mockery::mock(EmployeeService::class);
-        $employees->shouldNotReceive('findAllByPhone');
-        $employees->shouldNotReceive('createUser');
+        $employees->shouldReceive('findAllByPhone')->with('6281234560091')->andReturn([]);
+        $service = new HelpdeskReporterRegistrationService($employees);
 
-        $result = (new HelpdeskReporterRegistrationService($employees))
-            ->resolveOrCreateFromSubmittedPhone('0812-3456-0091');
+        $unknown = $service->resolveOrCreateFromSubmittedPhone('0812-3456-0091');
+
+        $this->assertFalse($unknown['ok']);
+        $this->assertSame('profile_required', $unknown['status']);
+        $this->assertSame(0, User::query()->count());
+
+        $result = $service->resolveOrCreateFromSubmittedPhone('0812-3456-0091', [
+            'name' => 'Sari Pelapor',
+            'business_entity' => 'PT Holding',
+            'unit' => 'Gudang',
+        ]);
 
         $this->assertTrue($result['ok']);
         $this->assertSame('created_phone', $result['status']);
@@ -37,7 +46,9 @@ class HelpdeskReporterRegistrationServiceTest extends TestCase
         $this->assertInstanceOf(User::class, $result['user']);
 
         $user = $result['user']->fresh();
-        $this->assertNotSame('', trim($user->name));
+        $this->assertSame('Sari Pelapor', $user->name);
+        $this->assertSame('PT Holding', $user->businessEntity->name);
+        $this->assertSame('Gudang', $user->unit->name);
         $this->assertSame('6281234560091', $user->phone);
         $this->assertSame('6281234560091', $user->phone_normalized);
         $this->assertNull($user->email);

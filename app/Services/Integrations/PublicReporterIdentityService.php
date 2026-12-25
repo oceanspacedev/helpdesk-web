@@ -3,6 +3,7 @@
 namespace App\Services\Integrations;
 
 use App\Models\User;
+use App\Support\HelpdeskReporterName;
 use App\Support\PhoneNumber;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cookie;
@@ -18,12 +19,19 @@ class PublicReporterIdentityService
 
     private const SESSION_DEVICE_TOKEN = 'helpdesk.public_reporter.device_token';
 
+    /** Nomor yang sudah dimasukkan tetapi data diri pelapornya belum lengkap. */
+    private const SESSION_PENDING_PHONE = 'helpdesk.public_reporter.pending_phone';
+
     private const COOKIE_MINUTES = 60 * 24 * 365;
 
     public function __construct(
         private readonly HelpdeskReporterIdentityService $identities,
     ) {}
 
+    /**
+     * Pelapor yang dikenal di perangkat ini. Akun lama yang masih bernama
+     * sementara belum dianggap dikenal: pelapornya diminta melengkapi data diri.
+     */
     public function current(Request $request): ?User
     {
         $token = $this->deviceToken($request);
@@ -33,7 +41,23 @@ class PublicReporterIdentityService
             $this->queueDeviceCookie($request, $token);
         }
 
+        if ($user && HelpdeskReporterName::isPlaceholder($user)) {
+            $this->awaitProfile($request, (string) $user->phone);
+
+            return null;
+        }
+
         return $user;
+    }
+
+    public function awaitProfile(Request $request, string $phone): void
+    {
+        $request->session()->put(self::SESSION_PENDING_PHONE, $phone);
+    }
+
+    public function pendingPhone(Request $request): ?string
+    {
+        return PhoneNumber::canonical($request->session()->get(self::SESSION_PENDING_PHONE));
     }
 
     public function remember(Request $request, User $user): bool
@@ -49,6 +73,7 @@ class PublicReporterIdentityService
 
         if ($remembered) {
             $this->queueDeviceCookie($request, $token);
+            $request->session()->forget(self::SESSION_PENDING_PHONE);
         }
 
         return $remembered;
@@ -62,7 +87,7 @@ class PublicReporterIdentityService
             }
         }
 
-        $request->session()->forget(self::SESSION_DEVICE_TOKEN);
+        $request->session()->forget([self::SESSION_DEVICE_TOKEN, self::SESSION_PENDING_PHONE]);
         Cookie::queue(Cookie::forget(
             self::COOKIE_NAME,
             '/',
@@ -87,6 +112,10 @@ class PublicReporterIdentityService
 
     public function rotateDeviceToken(Request $request): string
     {
+        foreach ($this->deviceTokens($request) as $previousToken) {
+            $this->identities->revoke(self::CLIENT_ID, self::CHANNEL, $previousToken);
+        }
+
         $token = Str::random(64);
 
         $request->session()->put(self::SESSION_DEVICE_TOKEN, $token);
@@ -95,9 +124,9 @@ class PublicReporterIdentityService
         return $token;
     }
 
-    public function maskedPhone(User $user): string
+    public function maskedPhone(?string $phone): string
     {
-        $phone = PhoneNumber::canonical($user->phone);
+        $phone = PhoneNumber::canonical($phone);
         if ($phone === null || strlen($phone) < 7) {
             return 'Nomor WhatsApp tersimpan';
         }
